@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>MECHANICA — 機械工房</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --bg:#0d1117; --panel:rgba(17,23,32,.92); --panel2:#161e2a;
+    --line:#2a3a4f; --txt:#dbe6f2; --dim:#8ba0b8; --acc:#4fc3f7; --acc2:#ffb74d;
+    --ok:#66bb6a; --bad:#ef5350;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
+    font-family:"Segoe UI","Hiragino Kaku Gothic ProN",Meiryo,sans-serif;color:var(--txt);
+    user-select:none}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  .screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;background:radial-gradient(ellipse at 50% 30%,#16202e 0%,#0a0e14 70%);
+    z-index:40;transition:opacity .25s}
+  .screen.hidden{display:none}
+  .title{font-size:52px;font-weight:800;letter-spacing:10px;color:var(--acc);
+    text-shadow:0 0 30px #1e6f9f,0 2px 0 #0a3a5a;margin-bottom:4px}
+  .title small{display:block;font-size:15px;letter-spacing:6px;color:var(--dim);font-weight:400;margin-top:6px}
+  .menu{display:flex;flex-direction:column;gap:10px;margin-top:34px;min-width:320px}
+  .btn{background:linear-gradient(180deg,#1c2a3c,#141d2b);border:1px solid var(--line);
+    color:var(--txt);padding:13px 22px;font-size:16px;border-radius:8px;cursor:pointer;
+    letter-spacing:2px;text-align:center;transition:.15s;position:relative}
+  .btn:hover{border-color:var(--acc);color:#fff;box-shadow:0 0 12px #1e6f9f66;transform:translateY(-1px)}
+  .btn:disabled{opacity:.35;cursor:default;transform:none}
+  .btn.primary{border-color:#2e9fd8;background:linear-gradient(180deg,#14506e,#0f3a52)}
+  .btn.danger{border-color:#8f3a3a}
+  .btn.small{padding:7px 14px;font-size:13px;letter-spacing:1px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:20px 24px;max-width:860px;width:min(92vw,860px);max-height:80vh;overflow:auto}
+  .panel h2{font-size:20px;letter-spacing:3px;color:var(--acc);margin-bottom:14px}
+  .grid-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:14px;
+    cursor:pointer;transition:.15s}
+  .card:hover{border-color:var(--acc);transform:translateY(-2px)}
+  .card .nm{font-weight:700;font-size:15px;margin-bottom:4px}
+  .card .ds{font-size:12px;color:var(--dim);line-height:1.5}
+  .card .tag{display:inline-block;font-size:10px;padding:2px 7px;border-radius:4px;
+    background:#1e3a52;color:var(--acc);margin-top:6px;letter-spacing:1px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .spacer{flex:1}
+  label{font-size:12px;color:var(--dim);display:block;margin-top:8px}
+  input[type=text],input[type=number],select,textarea{background:#0c1420;color:var(--txt);
+    border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:14px;width:100%}
+  textarea{resize:vertical;min-height:60px}
+  input[type=range]{width:100%}
+  /* ---------- HUD ---------- */
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:10}
+  #hud .clickable{pointer-events:auto}
+  #palette,#inspector,#stats{pointer-events:auto}
+  /* top bar */
+  #topbar{position:absolute;top:0;left:0;right:0;display:flex;gap:8px;align-items:center;
+    padding:10px 14px;background:linear-gradient(180deg,rgba(10,14,20,.85),transparent);pointer-events:none}
+  #topbar>*{pointer-events:auto}
+  .tb-btn{background:rgba(20,30,44,.9);border:1px solid var(--line);color:var(--txt);
+    padding:8px 14px;border-radius:7px;font-size:13px;cursor:pointer;letter-spacing:1px;transition:.12s}
+  .tb-btn:hover{border-color:var(--acc);color:#fff}
+  .tb-btn.on{border-color:var(--acc2);color:var(--acc2)}
+  .tb-sep{width:1px;height:24px;background:var(--line);margin:0 4px}
+  /* left palette */
+  #palette{position:absolute;left:10px;top:64px;width:172px;background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:10px;max-height:calc(100vh - 190px);overflow:auto}
+  #palette h3{font-size:11px;letter-spacing:2px;color:var(--dim);margin:6px 2px 6px}
+  .part-item{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;
+    cursor:pointer;border:1px solid transparent;font-size:13px}
+  .part-item:hover{background:#1d2a3b}
+  .part-item.sel{background:#1e3a52;border-color:var(--acc)}
+  .part-item .ico{width:26px;height:26px;border-radius:5px;flex:none;
+    background:linear-gradient(135deg,#3a4f66,#22303f);border:1px solid #40566e;position:relative;overflow:hidden}
+  .part-item .ico::after{content:"";position:absolute;inset:5px;border-radius:3px;
+    background:var(--pc,#7fb3d5)}
+  .part-item .nm{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .part-item .cost{font-size:10px;color:var(--acc2)}
+  .pal-tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+  .pal-tab{flex:1 1 30%;font-size:10px;padding:4px 2px;border-radius:5px;cursor:pointer;
+    background:#16202e;border:1px solid var(--line);color:var(--dim)}
+  .pal-tab.on{background:#1e3a52;border-color:var(--acc);color:var(--acc)}
+  .marquee{position:fixed;border:1px solid var(--acc);background:rgba(60,140,220,.14);
+    pointer-events:none;z-index:6;display:none}
+  /* right inspector */
+  #inspector{position:absolute;right:10px;top:64px;width:230px;background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:12px;display:none}
+  #inspector h3{font-size:12px;letter-spacing:2px;color:var(--acc);margin-bottom:8px}
+  #inspector .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:var(--dim)}
+  #inspector .kv b{color:var(--txt);font-weight:600}
+  #inspector input{font-size:13px;padding:6px 8px}
+  /* bottom hints */
+  #hints{position:absolute;bottom:0;left:0;right:0;display:flex;gap:14px;justify-content:center;
+    padding:8px 12px 10px;background:linear-gradient(0deg,rgba(10,14,20,.85),transparent);
+    font-size:12px;color:var(--dim);flex-wrap:wrap}
+  #hints b{color:var(--txt);background:#1d2a3b;border:1px solid var(--line);border-radius:4px;
+    padding:1px 6px;margin-right:4px;font-weight:600}
+  /* stats */
+  #stats{position:absolute;left:10px;bottom:10px;background:var(--panel);border:1px solid var(--line);
+    border-radius:8px;padding:8px 12px;font-size:12px;color:var(--dim);line-height:1.7}
+  #stats b{color:var(--txt)}
+  /* test hud */
+  #testhud{position:absolute;top:64px;right:10px;width:200px;background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:12px;font-size:12px;display:none}
+  #testhud .bar{height:8px;background:#0c1420;border-radius:4px;overflow:hidden;margin:4px 0 8px}
+  #testhud .bar>i{display:block;height:100%;background:linear-gradient(90deg,#2e9fd8,#66bb6a)}
+  #goal{position:absolute;top:70px;left:50%;transform:translateX(-50%);background:var(--panel);
+    border:1px solid var(--acc2);border-radius:8px;padding:8px 20px;font-size:14px;letter-spacing:1px;
+    display:none;color:var(--acc2)}
+  #hud.test #palette,#hud.test #inspector,#hud.test #stats{display:none}
+  #hud.test #topbar .tb-btn[data-build]{display:none}
+  #toast{position:absolute;bottom:80px;left:50%;transform:translateX(-50%);display:flex;
+    flex-direction:column;gap:6px;align-items:center}
+  .toast{background:var(--panel);border:1px solid var(--acc);border-radius:8px;padding:8px 18px;
+    font-size:13px;animation:tin .2s ease-out}
+  @keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1}}
+  .modal{position:fixed;inset:0;background:rgba(5,8,12,.7);display:flex;align-items:center;
+    justify-content:center;z-index:60}
+  .modal .panel{max-width:520px}
+  .bp-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:6px;
+    border:1px solid transparent;cursor:pointer}
+  .bp-item:hover{background:#1d2a3b}
+  .bp-item .nm{flex:1;font-weight:600;font-size:14px}
+  .bp-item .meta{font-size:11px;color:var(--dim)}
+  .stars{color:#ffd54a;font-size:13px;letter-spacing:2px;margin:2px 0}
+  .hidden{display:none!important}
+  .kbd{background:#1d2a3b;border:1px solid var(--line);border-radius:4px;padding:0 6px;font-size:11px}
+  #loading{position:fixed;inset:0;background:#0a0e14;display:flex;align-items:center;
+    justify-content:center;z-index:100;font-size:18px;letter-spacing:4px;color:var(--acc)}
+  #err{position:fixed;inset:auto 0 0 0;background:#5a1f1f;color:#fff;padding:10px 16px;
+    font-size:13px;z-index:200;display:none;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="loading">MECHANICA — LOADING…</div>
+<div id="err"></div>
+
+<!-- ============ MAIN MENU ============ -->
+<div id="screen-menu" class="screen hidden">
+  <div class="title">MECHANICA<small>機械建築 × 物理シミュレーション</small></div>
+  <div class="menu">
+    <button class="btn primary" id="btn-campaign">CAMPAIGN</button>
+    <button class="btn" id="btn-sandbox">SANDBOX</button>
+    <button class="btn" id="btn-designs">設計図ライブラリ</button>
+    <button class="btn" id="btn-continue" style="display:none">▶ オートセーブから再開</button>
+    <button class="btn" id="btn-settings">設定</button>
+    <button class="btn" id="btn-credits">CREDITS</button>
+  </div>
+</div>
+
+<!-- ============ STAGE / SANDBOX SELECT ============ -->
+<div id="screen-select" class="screen hidden">
+  <div class="panel" style="max-width:980px">
+    <div class="row"><h2 id="select-title" style="flex:1">STAGE SELECT</h2>
+      <button class="btn small" id="btn-select-back">← 戻る</button></div>
+    <div id="stage-grid" class="grid-cards"></div>
+  </div>
+</div>
+
+<!-- ============ BLUEPRINT LIBRARY ============ -->
+<div id="screen-designs" class="screen hidden">
+  <div class="panel">
+    <div class="row"><h2 style="flex:1">設計図ライブラリ</h2>
+      <button class="btn small" id="btn-designs-import">⇪ インポート</button>
+      <button class="btn small" id="btn-designs-new">＋ 新規設計図</button>
+      <button class="btn small" id="btn-designs-back">← 戻る</button></div>
+    <input type="file" id="bp-import-file" accept=".json,application/json" class="hidden">
+    <div id="bp-list"></div>
+  </div>
+</div>
+
+<!-- ============ SETTINGS ============ -->
+<div id="screen-settings" class="screen hidden">
+  <div class="panel" style="max-width:520px">
+    <h2>設定</h2>
+    <label>マスター音量 <span id="vol-val"></span></label>
+    <input type="range" id="set-vol" min="0" max="100" value="70">
+    <label>描画品質</label>
+    <select id="set-quality">
+      <option value="high">高</option><option value="med" selected>中</option><option value="low">低</option>
+    </select>
+    <label>視点感度</label>
+    <input type="range" id="set-sens" min="20" max="200" value="100">
+    <label>グリッドスナップ（製作時）</label>
+    <select id="set-snap"><option value="1" selected>ON (0.125m)</option><option value="0">OFF</option></select>
+    <div class="row" style="margin-top:18px">
+      <button class="btn" id="btn-set-back">戻る</button>
+      <div class="spacer"></div>
+      <button class="btn danger small" id="btn-wipe">セーブデータ全削除</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ CREDITS ============ -->
+<div id="screen-credits" class="screen hidden">
+  <div class="panel" style="max-width:520px;text-align:center">
+    <h2>MECHANICA</h2>
+    <p style="color:var(--dim);line-height:2;font-size:14px">
+      Besiege に着想を得た3D機械建築・物理シミュレーション。<br>
+      Three.js / Rapier3D で構築。<br><br>
+      「作る。動かす。失敗する。改良する。」を繰り返そう。
+    </p>
+    <div class="row" style="justify-content:center;margin-top:16px">
+      <button class="btn" id="btn-cred-back">戻る</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ BUILD / TEST HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <button class="tb-btn" id="tb-mode" title="試運転 [T]">▶ 試運転</button>
+    <div class="tb-sep"></div>
+    <button class="tb-btn" id="tb-undo" data-build title="元に戻す [Ctrl+Z]">↶</button>
+    <button class="tb-btn" id="tb-redo" data-build title="やり直し [Ctrl+Y]">↷</button>
+    <button class="tb-btn" id="tb-copy" data-build title="コピー [Ctrl+C]">⧉</button>
+    <button class="tb-btn" id="tb-paste" data-build title="貼り付け [Ctrl+V]">⎘</button>
+    <button class="tb-btn" id="tb-snap" data-build title="スナップ切替 [G]">SNAP</button>
+    <div class="tb-sep"></div>
+    <button class="tb-btn mode-btn" id="tb-bsel" data-build title="選択モード [1] — クリック選択/ドラッグで範囲選択">選択</button>
+    <button class="tb-btn mode-btn on" id="tb-bplace" data-build title="配置モード [2] — クリックでパーツ設置">配置</button>
+    <button class="tb-btn mode-btn" id="tb-bmov" data-build title="移動モード [3] — ドラッグで移動">移動</button>
+    <div class="tb-sep"></div>
+    <button class="tb-btn" id="tb-blueprint" data-build title="設計図">設計図</button>
+    <button class="tb-btn" id="tb-menu" title="メニュー [Esc]">☰</button>
+  </div>
+  <div id="palette"></div>
+  <div id="inspector"></div>
+  <div id="stats"></div>
+  <div id="hints"></div>
+  <div id="testhud">
+    <div style="font-weight:700;letter-spacing:2px;margin-bottom:6px">TEST RUN</div>
+    <div id="th-speed">速度: <b>1.0x</b></div>
+    <div class="row" style="margin-top:6px">
+      <button class="tb-btn small" data-speed="0.25">0.25x</button>
+      <button class="tb-btn small" data-speed="0.5">0.5x</button>
+      <button class="tb-btn small on" data-speed="1">1x</button>
+      <button class="tb-btn small" data-speed="2">2x</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="tb-btn small" id="th-pause">⏸ 一時停止</button>
+      <button class="tb-btn small" id="th-reset">↺ リセット</button>
+      <button class="tb-btn small" id="th-exit">✕ 製作に戻る</button>
+    </div>
+    <div style="margin-top:10px">バッテリー</div>
+    <div class="bar"><i id="th-batt" style="width:100%"></i></div>
+    <div id="th-engines" style="color:var(--acc2)">エンジン: OFF [Space]</div>
+  </div>
+  <div id="goal"></div>
+  <div id="toast"></div>
+</div>
+
+<!-- blueprint save modal -->
+<div id="modal-bp" class="modal hidden">
+  <div class="panel">
+    <h2>設計図を保存</h2>
+    <label>名前</label><input type="text" id="bp-name" maxlength="40">
+    <label>説明</label><textarea id="bp-desc" maxlength="200"></textarea>
+    <div class="row" style="margin-top:14px;justify-content:flex-end">
+      <button class="btn small" id="bp-cancel">キャンセル</button>
+      <button class="btn primary small" id="bp-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- stage info modal -->
+<div id="modal-info" class="modal hidden">
+  <div class="panel" style="max-width:460px">
+    <h2 id="info-title"></h2>
+    <p id="info-desc" style="color:var(--dim);line-height:1.8;font-size:14px"></p>
+    <div class="row" style="margin-top:16px;justify-content:flex-end">
+      <button class="btn small" id="info-close">閉じる</button>
+      <button class="btn primary small" id="info-go">製作開始 →</button>
+    </div>
+  </div>
+</div>
+
+<script src="dist/game.js"></script>
+</body>
+</html>
