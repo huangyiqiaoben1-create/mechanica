@@ -18,8 +18,9 @@ const $ = id => document.getElementById(id);
 const SETTINGS_KEY = 'mechanica_settings_v1';
 
 function loadSettings() {
-  try { return { ...{ vol: 0.7, quality: 'med', sens: 1, snap: true }, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
-  catch { return { vol: 0.7, quality: 'med', sens: 1, snap: true }; }
+  const d = { vol: 0.7, quality: 'med', sens: 1, snap: true, mobile: 'auto' };
+  try { return { ...d, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
+  catch { return { ...d }; }
 }
 function saveSettings(s) { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch {} }
 
@@ -149,6 +150,9 @@ class Game {
     $('set-quality').value = this.settings.quality;
     $('set-sens').value = this.settings.sens * 100;
     $('set-snap').value = this.settings.snap ? '1' : '0';
+    $('set-mobile').value = this.settings.mobile || 'auto';
+    this._applyMobile();
+    this._bindTouchUI();
     $('vol-val').textContent = Math.round(this.settings.vol * 100) + '%';
     $('set-vol').oninput = e => {
       this.settings.vol = e.target.value / 100;
@@ -159,6 +163,7 @@ class Game {
     $('set-quality').onchange = e => { this.settings.quality = e.target.value; this._applyQuality(); saveSettings(this.settings); };
     $('set-sens').oninput = e => { this.settings.sens = e.target.value / 100; this.rig.sens = this.settings.sens; saveSettings(this.settings); };
     $('set-snap').onchange = e => { this.settings.snap = e.target.value === '1'; this.editor.snapEnabled = this.settings.snap; saveSettings(this.settings); };
+    $('set-mobile').onchange = e => { this.settings.mobile = e.target.value; saveSettings(this.settings); this._applyMobile(); };
 
     // topbar
     $('tb-mode').onclick = () => this._toggleTest();
@@ -193,8 +198,8 @@ class Game {
         this.sfx.ui();
       };
     });
-    $('fh-alt-hold').onclick = () => { this._altHold = !this._altHold; this.sfx.ui(); };
-    $('fh-level').onclick = () => { this._levelHold = !this._levelHold; this.sfx.ui(); };
+    $('fh-alt-hold').onclick = () => { this._altHold = !this._altHold; this._syncTouchToggles?.(); this.sfx.ui(); };
+    $('fh-level').onclick = () => { this._levelHold = !this._levelHold; this._syncTouchToggles?.(); this.sfx.ui(); };
 
     // bp modal
     $('bp-cancel').onclick = () => $('modal-bp').classList.add('hidden');
@@ -247,8 +252,8 @@ class Game {
         if (code === 'KeyC') { this.rig.setMode(this.rig.mode === 'chase' ? 'orbit' : 'chase'); return true; }
         if (code === 'KeyR') { this._startTest(true); return true; }
         if (code === 'KeyP') { this._togglePause(); return true; }
-        if (code === 'KeyH') { this._altHold = !this._altHold; this.sfx.ui(); return true; }
-        if (code === 'KeyL') { this._levelHold = !this._levelHold; this.sfx.ui(); return true; }
+        if (code === 'KeyH') { this._altHold = !this._altHold; this.ui.setFlightToggles(this._altHold, this._levelHold); this._syncTouchToggles?.(); this.sfx.ui(); return true; }
+        if (code === 'KeyL') { this._levelHold = !this._levelHold; this.sfx.ui(); this._syncTouchToggles?.(); return true; }
         if (code === 'KeyM') { this.sim.flight.cycleMode(); this.sfx.ui(); return true; }
         if (code === 'BracketLeft') { this._cycleSpeed(-1); return true; }
         if (code === 'BracketRight') { this._cycleSpeed(1); return true; }
@@ -674,6 +679,79 @@ class Game {
 
     this.renderer.render(this.scene, this.camera);
     this.input.endFrame();
+  }
+
+  // ---------------- smartphone / touch mode ----------------
+  _applyMobile() {
+    const m = this.settings.mobile || 'auto';
+    const on = m === 'on' || (m === 'auto' && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window));
+    document.body.classList.toggle('mobile', on);
+    if (!on) this._releaseTouchKeys();
+  }
+
+  _releaseTouchKeys() {
+    for (const k of ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyH','KeyL','KeyP','Escape'])
+      this.input.keys.delete(k);
+  }
+
+  _bindTouchUI() {
+    const inp = this.input;
+    const stick = $('tui-stick'), knob = $('tui-knob');
+    const setKnob = (dx, dy) => { knob.style.transform = `translate(${dx}px,${dy}px)`; };
+    const stickKeys = new Set();
+    const updateStickKeys = (dx, dy) => {
+      const want = new Set();
+      if (dy < -0.35) want.add('KeyW');       // throttle / lift up
+      if (dy > 0.35) want.add('KeyS');        // brake / descend
+      if (dx < -0.35) want.add('KeyA');
+      if (dx > 0.35) want.add('KeyD');
+      for (const k of stickKeys) if (!want.has(k)) inp.keys.delete(k);
+      for (const k of want) inp.keys.add(k);
+      stickKeys.clear(); for (const k of want) stickKeys.add(k);
+    };
+    const track = (el, onMove, onEnd) => {
+      let id = null, sx = 0, sy = 0;
+      el.addEventListener('touchstart', e => {
+        e.preventDefault(); e.stopPropagation();
+        const t = e.changedTouches[0]; id = t.identifier; sx = t.clientX; sy = t.clientY;
+        onMove(0, 0);
+      }, { passive: false });
+      el.addEventListener('touchmove', e => {
+        e.preventDefault();
+        for (const t of e.changedTouches) if (t.identifier === id) onMove(t.clientX - sx, t.clientY - sy);
+      }, { passive: false });
+      const end = e => { for (const t of e.changedTouches) if (t.identifier === id) { id = null; onEnd?.(); } };
+      el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+    };
+    track(stick, (dx, dy) => {
+      const r = 44, len = Math.hypot(dx, dy) || 1, cl = Math.min(len, r) / len;
+      setKnob(dx * cl, dy * cl);
+      updateStickKeys(dx / r, dy / r);
+    }, () => { setKnob(0, 0); updateStickKeys(0, 0); });
+    // arrow pad + buttons -> key set
+    document.querySelectorAll('#touchui [data-key]').forEach(el => {
+      const code = el.dataset.key;
+      let held = false;
+      const down = e => {
+        e.preventDefault(); e.stopPropagation(); held = true; el.classList.add('on');
+        if (code === 'Space') { inp.keys.add(code); if (!this.paused) this.sim.enginesOn = !this.sim.enginesOn; this._updateTestHUD(); return; }
+        if (code === 'KeyP') { inp.pressed.add('KeyP'); this._togglePause?.(); return; }
+        if (code === 'Escape') { this._exitToMenu?.(); return; }
+        if (code === 'KeyH') { this._altHold = !this._altHold; this.ui.setFlightToggles(this._altHold, this._levelHold); el.classList.toggle('on', this._altHold); return; }
+        if (code === 'KeyL') { this._levelHold = !this._levelHold; this._altHold = this._levelHold; this.ui.setFlightToggles(this._altHold, this._levelHold); el.classList.toggle('on', this._levelHold); return; }
+        inp.keys.add(code);
+      };
+      const up = e => { e.preventDefault(); e.stopPropagation(); held = false; el.classList.remove('on'); if (!['Space','KeyP','Escape','KeyH','KeyL'].includes(code)) inp.keys.delete(code); };
+      el.addEventListener('touchstart', down, { passive: false });
+      el.addEventListener('touchend', up); el.addEventListener('touchcancel', up);
+      el.addEventListener('mousedown', e => { e.preventDefault(); down(e); });
+      el.addEventListener('mouseup', up); el.addEventListener('mouseleave', up);
+    });
+    // sync ALT/LVL button states when toggled via keyboard
+    this._syncTouchToggles = () => {
+      $('tui-alt')?.classList.toggle('on', this._altHold);
+      $('tui-lvl')?.classList.toggle('on', this._levelHold);
+    };
   }
 
   _updateTest(dt) {
