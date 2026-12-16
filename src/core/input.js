@@ -39,24 +39,38 @@ export class Input {
     canvas.addEventListener('wheel', e => { this.mouse.wheel += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
 
-    // --- touch: 1 finger = left mouse (click/drag), 2 fingers = right-drag orbit ---
-    this._touches = new Map(); this._touchOrbit = false;
+    // --- touch ---
+    // pointer touch (left ~55% of screen): behaves as left mouse — tap=click/place,
+    //   drag=move/select part. Synthesizes real mouse events so the editor works.
+    // look touch (right side): drag orbits the camera in every mode.
+    // two fingers anywhere: orbit as well.
+    this._touches = new Map(); this._touchOrbit = false; this._lookId = null;
+    const emit = (type, t) => canvas.dispatchEvent(new MouseEvent(type, {
+      clientX: t.clientX, clientY: t.clientY, button: 0, buttons: type === 'mouseup' ? 0 : 1, bubbles: true,
+    }));
     const tStart = e => {
       if (!this.enabled) return;
       e.preventDefault();
-      for (const t of e.changedTouches) this._touches.set(t.identifier, t);
-      if (this._touches.size === 2) {
-        this._touchOrbit = true; this.mouse.rmb = true;
-        const [a, b] = [...this._touches.values()];
-        this._touchLast = { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+      for (const t of e.changedTouches) this._touches.set(t.identifier, { id: t.identifier, clientX: t.clientX, clientY: t.clientY });
+      if (this._touches.size >= 2) {
+        if (!this._touchOrbit) {
+          this._touchOrbit = true; this.mouse.rmb = true; this.mouse.lmb = false;
+          emit('mouseup', [...this._touches.values()][0]); // close any editor gesture
+          const [a, b] = [...this._touches.values()];
+          this._touchLast = { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+        }
         return;
       }
-      if (this._touches.size === 1) {
-        const t = [...this._touches.values()][0];
-        this.mouse.x = t.clientX; this.mouse.y = t.clientY;
-        this.mouse.lmb = true; this.mouse.pressedBtn = 0;
-        this.mouse.pressedBtnEdge = true;
+      const t = [...this._touches.values()][0];
+      if (t.clientX > window.innerWidth * 0.55) {
+        // look touch — camera orbit
+        this._lookId = t.identifier; this.mouse.rmb = true;
+        this.mouse._lx = t.clientX; this.mouse._ly = t.clientY;
+        return;
       }
+      // pointer touch — real mouse events for editor + lmb state for camera/drag
+      this.mouse.x = t.clientX; this.mouse.y = t.clientY;
+      emit('mousedown', t);
     };
     const tMove = e => {
       if (!this.enabled || !this._touches.size) return;
@@ -76,12 +90,22 @@ export class Input {
         this.mouse.dy += t.clientY - (this.mouse._ly ?? t.clientY);
         this.mouse._lx = t.clientX; this.mouse._ly = t.clientY;
         this.mouse.x = t.clientX; this.mouse.y = t.clientY;
+        if (t.identifier !== this._lookId) emit('mousemove', t);
       }
     };
     const tEnd = e => {
-      for (const t of e.changedTouches) this._touches.delete(t.identifier);
-      if (!this._touches.size) { this._touchOrbit = false; this.mouse.rmb = false; }
-      if (!this._touches.size || this._touchOrbit) { this.mouse.lmb = false; this.mouse._lx = this.mouse._ly = undefined; }
+      for (const t of e.changedTouches) {
+        this._touches.delete(t.identifier);
+        if (t.identifier === this._lookId) { this._lookId = null; this.mouse.rmb = false; }
+        else emit('mouseup', t);
+      }
+      if (!this._touches.size) { this._touchOrbit = false; this.mouse.rmb = false; this.mouse.lmb = false; this.mouse._lx = this.mouse._ly = undefined; }
+      else if (this._touchOrbit && this._touches.size === 1) {
+        // one finger remains after two-finger orbit — treat leftover as look touch
+        const t = [...this._touches.values()][0];
+        this.mouse.rmb = true; this._lookId = t.identifier;
+        this.mouse._lx = t.clientX; this.mouse._ly = t.clientY;
+      }
     };
     canvas.addEventListener('touchstart', tStart, { passive: false });
     canvas.addEventListener('touchmove', tMove, { passive: false });

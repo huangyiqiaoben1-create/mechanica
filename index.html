@@ -13,7 +13,7 @@
   *{margin:0;padding:0;box-sizing:border-box}
   html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
     font-family:"Segoe UI","Hiragino Kaku Gothic ProN",Meiryo,sans-serif;color:var(--txt);
-    user-select:none}
+    user-select:none;touch-action:manipulation;overscroll-behavior:none}
   #app{position:fixed;inset:0}
   canvas{display:block}
   .screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
@@ -322,7 +322,7 @@
   <div id="toast"></div>
   <!-- touch controls (smartphone mode) -->
   <div id="touchui">
-    <div class="tui-hint">左スティック: 移動/操舵　右スティック: 視点　タップ: 選択</div>
+    <div class="tui-hint">左スティック: 移動/操舵　右半分ドラッグ: 視点　左半分タップ/ドラッグ: 選択・配置</div>
     <div class="tui-stick" id="tui-stick"><div class="tui-knob" id="tui-knob"></div></div>
     <div class="tui-arrows">
       <div class="tui-arr tui-up" data-key="ArrowUp">▲</div>
