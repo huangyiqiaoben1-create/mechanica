@@ -10,6 +10,7 @@ import { Sim, PHYS_DT } from './physics/sim.js';
 import { BIOMES, buildTerrain, setupSky, TERRAIN_SIZE } from './world/terrain.js';
 import { STAGES, SANDBOXES, stageProps } from './game/stages.js';
 import { GoalSystem } from './game/goals.js';
+import { FLIGHT_MODE_LABEL } from './flight/flight.js';
 import { UI } from './ui/ui.js';
 import * as BP from './game/storage.js';
 
@@ -32,6 +33,7 @@ class Game {
     this.paused = false;
     this.timeScale = 1;
     this.throttle = 0; this.steer = 0;
+    this._altHold = false; this._levelHold = false;
     this._dragDist = 0;
 
     this._initThree();
@@ -184,6 +186,16 @@ class Game {
     $('th-reset').onclick = () => this._startTest(true);
     $('th-exit').onclick = () => this._exitTest();
 
+    // flight HUD controls
+    document.querySelectorAll('#fh-modes .fh-mode-btn').forEach(b => {
+      b.onclick = () => {
+        this.sim.flight.setMode(b.dataset.mode);
+        this.sfx.ui();
+      };
+    });
+    $('fh-alt-hold').onclick = () => { this._altHold = !this._altHold; this.sfx.ui(); };
+    $('fh-level').onclick = () => { this._levelHold = !this._levelHold; this.sfx.ui(); };
+
     // bp modal
     $('bp-cancel').onclick = () => $('modal-bp').classList.add('hidden');
     $('bp-save').onclick = () => this._saveBlueprint();
@@ -235,6 +247,9 @@ class Game {
         if (code === 'KeyC') { this.rig.setMode(this.rig.mode === 'chase' ? 'orbit' : 'chase'); return true; }
         if (code === 'KeyR') { this._startTest(true); return true; }
         if (code === 'KeyP') { this._togglePause(); return true; }
+        if (code === 'KeyH') { this._altHold = !this._altHold; this.sfx.ui(); return true; }
+        if (code === 'KeyL') { this._levelHold = !this._levelHold; this.sfx.ui(); return true; }
+        if (code === 'KeyM') { this.sim.flight.cycleMode(); this.sfx.ui(); return true; }
         if (code === 'BracketLeft') { this._cycleSpeed(-1); return true; }
         if (code === 'BracketRight') { this._cycleSpeed(1); return true; }
       }
@@ -369,6 +384,7 @@ class Game {
       }
     }
     const groundY = t.height(sx, sz);
+    this.groundYAtSpawn = groundY;
     // lowest part bottom -> rest on ground
     let minBottom = 0;
     for (const p of this.editor.machine.parts) {
@@ -463,6 +479,7 @@ class Game {
     this.sim.build(this.editor.machine, plan, this.spawn, terrainData, props);
     this.sim.setWaterLevel(this.biome.hasWater ? this.biome.waterLevel : -999);
     this.sim.setTerrainFriction(this.biome.friction);
+    this.sim.groundY = this.groundYAtSpawn ?? this.spawn.pos.y;
     const wr = this.biome.wind || 0;
     const wa = wr * 0.9;
     this.sim.setWind(Math.sin(0.7) * wa, Math.cos(0.7) * wa, wa);
@@ -484,9 +501,14 @@ class Game {
     this.paused = false;
     this.timeScale = 1;
     this.throttle = 0; this.steer = 0;
+    this._altHold = false; this._levelHold = false;
+    this.sim.flight.mode = 'simple';
+    this.sim.flight.altHold = this.levelHold = this.headingHold = false;
     this.sim.enginesOn = true;
     document.querySelectorAll('#testhud [data-speed]').forEach(x => x.classList.toggle('on', +x.dataset.speed === 1));
     this.ui.testHUD(true, { speed: 1, batt: 100, engines: true });
+    this.ui.setFlightMode('simple');
+    this.ui.setFlightToggles(false, false);
     this.ui.goal(stage.goal ? `目標: ${this._goalText(stage.goal)}` : 'SANDBOX');
     this.ui.setHints(false);
     this.ui.setModeButton(true);
@@ -520,6 +542,7 @@ class Game {
     this.rig.setMode('orbit');
     this.rig.orbitButtons = 'rmb';
     this.rig.target.set(this.spawn.pos.x, this.spawn.pos.y + 2, this.spawn.pos.z);
+    this.ui.flightHUD(false);
     this.ui.toast('製作モードに戻りました');
   }
 
@@ -664,7 +687,10 @@ class Game {
     if (!this.paused) {
       this.sim.step(dt * this.timeScale, {
         throttle: this.throttle, steer: this.steer, enginesOn: this.sim.enginesOn,
+        keys: this.input,
+        altHold: this._altHold, levelHold: this._levelHold, headingHold: this._levelHold,
       });
+      this.sim.flight.updateTelemetry();
       // kill plane
       const com = this.sim.machineCOM(_v1);
       const killY = this.biome.mesa ? -30 : (this.biome.hasWater ? this.biome.waterLevel - 15 : -40);
@@ -708,6 +734,22 @@ class Game {
     }
     // HUD
     this._updateTestHUD();
+    this._updateFlightHUD();
+  }
+
+  _updateFlightHUD() {
+    const t = this.sim.flight.telemetry;
+    const hasFlight = this.sim.flight.hasFlight;
+    this.ui.flightHUD(hasFlight, hasFlight ? {
+      ...t,
+      modeLabel: FLIGHT_MODE_LABEL[t.mode] || t.mode,
+      stateLabel: { ground: '地上', hover: 'ホバー', airship: '飛行船', climb: '上昇',
+        descend: '降下', cruise: '巡航', glide: '滑空', stall: '失速' }[t.state] || t.state,
+    } : {});
+    if (hasFlight) {
+      this.ui.setFlightMode(t.mode);
+      this.ui.setFlightToggles(t.altHold, t.levelHold);
+    }
   }
 
   _updateTestHUD() {
@@ -744,13 +786,30 @@ class Game {
   }
 
   _bindInspectorProps(partId) {
+    // key-capture buttons (flight custom bindings)
+    $('inspector').querySelectorAll('[data-key]').forEach(btn => {
+      btn.onclick = () => {
+        btn.textContent = 'キーを押してください…';
+        const onKey = e => {
+          removeEventListener('keydown', onKey, true);
+          const p = this.editor.machine.get(+btn.dataset.part);
+          if (!p) return;
+          this.editor._pushHistory();
+          p.props[btn.dataset.key] = e.code;
+          this._inspKey = null;
+          this.ui.toast(`${e.code} を割り当てました`);
+        };
+        addEventListener('keydown', onKey, true);
+      };
+    });
     $('inspector').querySelectorAll('[data-prop]').forEach(el => {
       el.onchange = () => {
         const p = this.editor.machine.get(+el.dataset.part);
         if (!p) return;
         this.editor._pushHistory();
         const k = el.dataset.prop;
-        p.props[k] = el.type === 'range' ? +el.value : +el.value;
+        const schema = PARTS[p.type].props?.[k];
+        p.props[k] = schema?.type === 'select' ? el.value : +el.value;
         this.editor._jointDirty = true;
         this.ui.toast('設定を変更しました');
         this._inspKey = null;

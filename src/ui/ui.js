@@ -99,6 +99,15 @@ export class UI {
               <option value="1" ${val === 1 ? 'selected' : ''}>正転</option>
               <option value="-1" ${val === -1 ? 'selected' : ''}>逆転</option>
             </select>`;
+        } else if (schema.type === 'select') {
+          html += `<label>${schema.label}</label>
+            <select data-prop="${k}" data-part="${part.id}">` +
+            Object.entries(schema.options).map(([ov, ol]) =>
+              `<option value="${ov}" ${String(val ?? schema.def) === ov ? 'selected' : ''}>${ol}</option>`).join('') +
+            `</select>`;
+        } else if (schema.type === 'key') {
+          html += `<label>${schema.label}</label>
+            <button class="tb-btn small" data-key="${k}" data-part="${part.id}" style="width:100%">${val || '— キーを押して設定 —'}</button>`;
         } else {
           html += `<label>${schema.label}: <b id="pv-${k}">${(+val).toFixed(2)}</b></label>
             <input type="range" data-prop="${k}" data-part="${part.id}" min="${schema.min}" max="${schema.max}" step="${schema.step}" value="${val}">`;
@@ -110,10 +119,63 @@ export class UI {
 
   hideInspector() { $('inspector').style.display = 'none'; }
 
+  // ---------- flight HUD ----------
+  flightHUD(show, info = {}) {
+    const el = $('flighthud');
+    if (!el) return;
+    el.style.display = show ? 'block' : 'none';
+    if (!show) return;
+    const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+    set('fh-alt', `${(info.agl ?? info.alt ?? 0).toFixed(1)} m`);
+    set('fh-vs', `${(info.vspeed ?? 0) >= 0 ? '+' : ''}${(info.vspeed ?? 0).toFixed(1)} m/s`);
+    set('fh-spd', `${(info.speed ?? 0).toFixed(1)} m/s`);
+    set('fh-hdg', `${Math.round(info.heading ?? 0)}°`);
+    set('fh-att', `P ${Math.round(info.pitch ?? 0)}° / R ${Math.round(info.roll ?? 0)}°`);
+    set('fh-state', info.stateLabel || info.state || '');
+    set('fh-mode', info.modeLabel || '');
+    const batt = $('fh-batt'); if (batt) batt.style.width = `${(info.charge ?? 1) * 100}%`;
+    const thr = $('fh-thrust'); if (thr) thr.textContent = `推力余裕 ${Math.round((info.margin ?? 0) * 100)}%`;
+    // attitude indicator
+    const cv = $('fh-att-canvas');
+    if (cv && info.pitch != null) {
+      const ctx = cv.getContext('2d');
+      const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 4;
+      ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+      ctx.translate(cx, cy);
+      ctx.rotate(-(info.roll || 0) * Math.PI / 180);
+      const pitchPx = (info.pitch || 0) * 2.2;
+      ctx.fillStyle = '#3a6ea8'; ctx.fillRect(-R * 2, -R * 2 + pitchPx, R * 4, R * 4);
+      ctx.fillStyle = '#8a6a3a'; ctx.fillRect(-R * 2, pitchPx, R * 4, R * 4);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-R, pitchPx); ctx.lineTo(R, pitchPx); ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = '#4fc3f7'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+      // fixed aircraft symbol
+      ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx - 4, cy); ctx.moveTo(cx + 4, cy); ctx.lineTo(cx + 12, cy); ctx.stroke();
+      ctx.fillStyle = '#ffd27a'; ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+    }
+  }
+
+  setFlightMode(mode, labels) {
+    document.querySelectorAll('#fh-modes .fh-mode-btn').forEach(b =>
+      b.classList.toggle('on', b.dataset.mode === mode));
+  }
+  setFlightToggles(altHold, levelHold) {
+    const a = $('fh-alt-hold'), l = $('fh-level');
+    if (a) a.classList.toggle('on', !!altHold);
+    if (l) l.classList.toggle('on', !!levelHold);
+  }
+
   setStats(s) {
     $('stats').innerHTML =
       `パーツ <b>${s.count}</b> 個 &nbsp; 重量 <b>${Math.round(s.mass)}</b> kg<br>` +
-      `重心 <b>${s.com.map(v => v.toFixed(1)).join(', ')}</b>`;
+      `重心 <b>${s.com.map(v => v.toFixed(1)).join(', ')}</b>` +
+      (s.warnings && s.warnings.length
+        ? `<br><span style="color:#ffb74d">⚠ ${s.warnings.join('<br>⚠ ')}</span>` : '');
   }
 
   setHints(build = true) {
@@ -125,10 +187,11 @@ export class UI {
        <span><b>Del</b>削除</span><span><b>Ctrl+D</b>複製</span>
        <span><b>Ctrl+C/V</b>コピー/貼付</span><span><b>Ctrl+Z/Y</b>戻す/やり直し</span>
        <span><b>[ ]</b>高さ調整</span><span><b>T</b>試運転</span>` :
-      `<span><b>W/S</b>スロットル</span><span><b>A/D</b>操舵</span>
-       <span><b>Space</b>エンジンON/OFF</span><span><b>C</b>カメラ切替</span>
-       <span><b>R</b>リセット</span><span><b>[ ]</b>時間速度</span>
-       <span><b>T/Esc</b>製作に戻る</span>`;
+      `<span><b>W/S</b>昇降/スロットル</span><span><b>A/D</b>ヨー</span>
+       <span><b>↑↓←→</b>ピッチ/ロール</span><span><b>Q/E</b>左右移動</span>
+       <span><b>Space</b>エンジンON/OFF</span><span><b>H</b>高度維持</span>
+       <span><b>L</b>水平補正</span><span><b>M</b>操縦モード</span>
+       <span><b>C</b>カメラ</span><span><b>R</b>リセット</span><span><b>T/Esc</b>製作に戻る</span>`;
   }
 
   setModeButton(test) {

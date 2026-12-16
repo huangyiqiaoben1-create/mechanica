@@ -34,6 +34,18 @@ const WOOD = M(0xa9743f, 0.85), WOOD_D = M(0x8a5a2e, 0.9),
       GLASS = M(0xbfe3ff, 0.15, 0.1, { transparent: true, opacity: 0.55 }),
       CREAM = M(0xd8c9a3, 0.8);
 
+// shared prop schemas for flight-control binding (custom control mode)
+const CTRL_PROP = {
+  label: '操作軸', type: 'select', def: 'auto',
+  options: {
+    auto: '自動', throttle: 'スロットル', pitch: 'ピッチ', roll: 'ロール',
+    yaw: 'ヨー', lift: 'リフト', strafeX: '左右移動', strafeZ: '前後移動',
+    logic: '回路', off: 'オフ',
+  },
+};
+const KEY_P = { label: '正キー(カスタム)', type: 'key', def: '' };
+const KEY_N = { label: '負キー(カスタム)', type: 'key', def: '' };
+
 // Each mesh is built in cell units then scaled by G at runtime (we bake scale into geometry via group.scale)
 export const PARTS = {
   // ---------------- STRUCTURE ----------------
@@ -264,31 +276,44 @@ export const PARTS = {
     name: 'プロペラ', cat: '動力', desc: '前方(+Z)に推力を出す', color: '#c8b06a',
     cells: [1.4, 1.4, 0.4], mass: 5, friction: 0.5, collider: 'box',
     powered: true, power: 220, draw: 9, propeller: true,
-    props: { throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 } },
+    rotor: { axis: 'z', maxRpm: 3600 },
+    props: {
+      throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 },
+      drive: { label: '駆動源', type: 'select', def: 'pilot', options: { pilot: '操縦士', shaft: 'シャフト' } },
+      ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N,
+    },
     mesh: () => {
       const g = new THREE.Group();
       g.add(cyl(0.16, 0.2, 0.5, METAL_D, 0, 0, 0, 'z', 10)); // hub axis Z
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
       const b1 = box(1.3, 0.28, 0.06, WOOD, 0, 0.55, 0);
       const b2 = box(1.3, 0.28, 0.06, WOOD, 0, -0.55, 0);
       const b3 = box(0.28, 1.3, 0.06, WOOD_D, 0.55, 0, 0);
       const b4 = box(0.28, 1.3, 0.06, WOOD_D, -0.55, 0, 0);
-      [b1, b2, b3, b4].forEach(b => { b.rotation.z = b === b1 || b === b2 ? 0.35 : -0.35; g.add(b); });
+      [b1, b2, b3, b4].forEach(b => { b.rotation.z = b === b1 || b === b2 ? 0.35 : -0.35; rotor.add(b); });
+      g.add(rotor);
       return g;
     },
   },
   lift_fan: {
     name: 'リフトファン', cat: '浮遊', desc: '上方(+Y)に推力を出すファン', color: '#7a9ac8',
     cells: [1.4, 0.4, 1.4], mass: 6, friction: 0.5, collider: 'box',
-    powered: true, power: 300, draw: 12, propeller: true, thrustY: true,
-    props: { throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 } },
+    powered: true, power: 300, draw: 12, liftFan: true, thrustY: true,
+    rotor: { axis: 'y', maxRpm: 3200 },
+    props: {
+      throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 },
+      ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N,
+    },
     mesh: () => {
       const g = new THREE.Group();
       g.add(cyl(0.18, 0.22, 0.5, METAL_D, 0, 0, 0, 'y', 10)); // hub axis Y
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
       const b1 = box(1.3, 0.06, 0.3, WOOD, 0, 0.22, 0);
       const b2 = box(1.3, 0.06, 0.3, WOOD_D, 0, -0.22, 0);
       const b3 = box(0.3, 0.06, 1.3, WOOD, 0.22, 0, 0);
       const b4 = box(0.3, 0.06, 1.3, WOOD_D, -0.22, 0, 0);
-      [b1, b2, b3, b4].forEach(b => { b.rotation.y = (b === b1 || b === b2) ? 0.3 : -0.3; g.add(b); });
+      [b1, b2, b3, b4].forEach(b => { b.rotation.y = (b === b1 || b === b2) ? 0.3 : -0.3; rotor.add(b); });
+      g.add(rotor);
       g.add(box(1.5, 0.08, 1.5, M(0x3a4a5a, 0.6), 0, -0.28, 0)); // guard ring base
       return g;
     },
@@ -304,9 +329,9 @@ export const PARTS = {
     },
   },
   balloon: {
-    name: '気球', cat: '浮遊', desc: '上昇する気球ユニット', color: '#d8a0b0',
+    name: '気球', cat: '浮遊', desc: '受動的な浮力を持つ気球ユニット', color: '#d8a0b0',
     cells: [1.5, 1.5, 1.5], mass: 3, friction: 0.4, collider: 'box',
-    powered: true, power: 1, draw: 1.2, lift: 260,
+    lift: 260,
     mesh: () => {
       const g = new THREE.Group();
       const b = sph(0.72, M(0xd88aa0, 0.5)); b.scale.y = 1.15; g.add(b);
@@ -519,13 +544,20 @@ export const PARTS = {
     name: '大型プロペラ', cat: '動力', desc: '大推力プロペラ', color: '#a8944a',
     cells: [2, 2, 0.5], mass: 9, friction: 0.5, collider: 'box',
     powered: true, power: 420, draw: 15, propeller: true,
-    props: { throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 } },
+    rotor: { axis: 'z', maxRpm: 2800 },
+    props: {
+      throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 },
+      drive: { label: '駆動源', type: 'select', def: 'pilot', options: { pilot: '操縦士', shaft: 'シャフト' } },
+      ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N,
+    },
     mesh: () => {
       const g = new THREE.Group();
       g.add(cyl(0.2, 0.26, 0.6, METAL_D, 0, 0, 0, 'z', 12));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
       const b1 = box(1.9, 0.4, 0.08, WOOD, 0, 0.8, 0); const b2 = box(1.9, 0.4, 0.08, WOOD_D, 0, -0.8, 0);
       const b3 = box(0.4, 1.9, 0.08, WOOD, 0.8, 0, 0); const b4 = box(0.4, 1.9, 0.08, WOOD_D, -0.8, 0, 0);
-      [b1, b2, b3, b4].forEach(b => { b.rotation.z = (b === b1 || b === b2) ? 0.3 : -0.3; g.add(b); });
+      [b1, b2, b3, b4].forEach(b => { b.rotation.z = (b === b1 || b === b2) ? 0.3 : -0.3; rotor.add(b); });
+      g.add(rotor);
       return g;
     },
   },
@@ -617,9 +649,9 @@ export const PARTS = {
     },
   },
   balloon_l: {
-    name: '大型気球', cat: '浮遊', desc: '強力な上昇気球', color: '#c890a8',
+    name: '大型気球', cat: '浮遊', desc: '強力な浮力を持つ大型気球', color: '#c890a8',
     cells: [2, 2, 2], mass: 6, friction: 0.4, collider: 'box',
-    powered: true, power: 1.4, draw: 2.2, lift: 620,
+    lift: 620,
     mesh: () => {
       const g = new THREE.Group();
       const b = sph(0.95, M(0xd88aa0, 0.5)); b.scale.y = 1.15; g.add(b);
@@ -734,9 +766,521 @@ export const PARTS = {
       return g;
     },
   },
+
+  // ---------------- FLIGHT: HOVER ----------------
+  lift_fan_s: {
+    name: '小型リフトファン', cat: '浮遊', desc: '小型のリフトファン', color: '#6a8ab8',
+    cells: [1, 0.3, 1], mass: 4, friction: 0.5, collider: 'box',
+    powered: true, power: 150, draw: 6, liftFan: true, thrustY: true,
+    rotor: { axis: 'y', maxRpm: 3500 },
+    props: { throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 }, ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(cyl(0.14, 0.18, 0.4, METAL_D, 0, 0, 0, 'y', 10));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      const b1 = box(0.9, 0.05, 0.22, WOOD, 0, 0.16, 0), b2 = box(0.9, 0.05, 0.22, WOOD_D, 0, -0.16, 0);
+      const b3 = box(0.22, 0.05, 0.9, WOOD, 0.16, 0, 0), b4 = box(0.22, 0.05, 0.9, WOOD_D, -0.16, 0, 0);
+      [b1, b2, b3, b4].forEach(b => { b.rotation.y = (b === b1 || b === b2) ? 0.3 : -0.3; rotor.add(b); });
+      g.add(rotor);
+      g.add(box(1.1, 0.06, 1.1, M(0x3a4a5a, 0.6), 0, -0.22, 0));
+      return g;
+    },
+  },
+  lift_fan_l: {
+    name: '高性能リフトファン', cat: '浮遊', desc: '大推力のリフトファン', color: '#5a7ac8',
+    cells: [1.8, 0.5, 1.8], mass: 10, friction: 0.5, collider: 'box',
+    powered: true, power: 560, draw: 20, liftFan: true, thrustY: true,
+    rotor: { axis: 'y', maxRpm: 2600 },
+    props: { throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 }, ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(cyl(0.2, 0.26, 0.55, METAL_D, 0, 0, 0, 'y', 12));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      const b1 = box(1.7, 0.07, 0.4, WOOD, 0, 0.26, 0), b2 = box(1.7, 0.07, 0.4, WOOD_D, 0, -0.26, 0);
+      const b3 = box(0.4, 0.07, 1.7, WOOD, 0.26, 0, 0), b4 = box(0.4, 0.07, 1.7, WOOD_D, -0.26, 0, 0);
+      [b1, b2, b3, b4].forEach(b => { b.rotation.y = (b === b1 || b === b2) ? 0.3 : -0.3; rotor.add(b); });
+      g.add(rotor);
+      g.add(box(1.9, 0.09, 1.9, M(0x3a4a5a, 0.6), 0, -0.32, 0));
+      return g;
+    },
+  },
+  h_thruster: {
+    name: '水平スラスター', cat: '浮遊', desc: '機体前方(+Z)に水平推力', color: '#4a9ac8',
+    cells: [1.2, 0.5, 0.5], mass: 5, friction: 0.5, collider: 'box',
+    powered: true, power: 220, draw: 8, thruster: true, thrusterAxis: 'z',
+    props: { throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 }, ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(1.0, 0.44, 0.44, M(0x4a7a9a, 0.55, 0.5)));
+      const noz = cyl(0.24, 0.3, 0.3, METAL_D, 0, 0, 0.6, 'z', 12); g.add(noz);
+      g.add(box(1.04, 0.1, 0.48, ACC, 0, 0.22, 0));
+      return g;
+    },
+  },
+  yaw_thruster: {
+    name: 'ヨースラスター', cat: '浮遊', desc: '左右に噴射して機体を回転', color: '#c87a4a',
+    cells: [0.5, 0.5, 1.2], mass: 4, friction: 0.5, collider: 'box',
+    powered: true, power: 140, draw: 5, thruster: true, thrusterAxis: 'x', yawThruster: true,
+    props: { throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 }, ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.44, 0.44, 1.0, M(0x9a5a34, 0.55, 0.5)));
+      g.add(cyl(0.22, 0.28, 0.28, METAL_D, 0.55, 0, 0, 'x', 12));
+      g.add(cyl(0.22, 0.28, 0.28, METAL_D, -0.55, 0, 0, 'x', 12));
+      g.add(box(0.1, 0.48, 0.5, ACC, 0, 0.24, 0));
+      return g;
+    },
+  },
+  swivel_fan: {
+    name: 'スイベルファン', cat: '浮遊', desc: '傾斜角を調整できるリフトファン', color: '#7ab8c8',
+    cells: [1.6, 0.5, 1.6], mass: 8, friction: 0.5, collider: 'box',
+    powered: true, power: 340, draw: 13, liftFan: true, thrustY: true,
+    rotor: { axis: 'y', maxRpm: 3000 },
+    props: {
+      throttle: { label: '推力', type: 'range', min: 0, max: 1, step: 0.05, def: 1 },
+      tilt: { label: '傾斜角', type: 'range', min: -60, max: 60, step: 5, def: 0 },
+      ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N,
+    },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(1.5, 0.4, 1.5, M(0x4a7a8a, 0.55, 0.5)));
+      g.add(cyl(0.18, 0.22, 0.5, METAL_D, 0, 0.4, 0, 'y', 10));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      const b1 = box(1.4, 0.06, 0.32, WOOD, 0, 0.62, 0), b2 = box(1.4, 0.06, 0.32, WOOD_D, 0, 0.18, 0);
+      const b3 = box(0.32, 0.06, 1.4, WOOD, 0.62, 0, 0.4), b4 = box(0.32, 0.06, 1.4, WOOD_D, 0.18, 0, 0.4);
+      [b1, b2, b3, b4].forEach(b => { b.rotation.y = (b === b1 || b === b2) ? 0.3 : -0.3; rotor.add(b); });
+      g.add(rotor);
+      return g;
+    },
+  },
+
+  // ---------------- FLIGHT: AIRCRAFT ----------------
+  wing_s: {
+    name: '小型翼', cat: '動力', desc: '揚力を生む小型の翼', color: '#8a9ab0',
+    cells: [3, 0.3, 1.2], mass: 10, friction: 0.6, collider: 'box',
+    wing: { area: 3.6, cl: 1.1 },
+    mesh: () => {
+      const g = new THREE.Group();
+      const w = box(2.94, 0.24, 1.14, M(0x9aa8b8, 0.5, 0.5));
+      g.add(w);
+      g.add(box(2.96, 0.08, 0.2, METAL_D, 0, 0, 0.5));
+      g.add(box(2.96, 0.08, 0.2, METAL_D, 0, 0, -0.5));
+      g.add(box(0.3, 0.3, 1.16, ORANGE, -1.2, 0, 0)); g.add(box(0.3, 0.3, 1.16, ORANGE, 1.2, 0, 0));
+      return g;
+    },
+  },
+  wing_l: {
+    name: '大型翼', cat: '動力', desc: '揚力を生む大型の翼', color: '#7a8aa8',
+    cells: [5, 0.3, 1.6], mass: 20, friction: 0.6, collider: 'box',
+    wing: { area: 8, cl: 1.2 },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(4.94, 0.26, 1.54, M(0x8a9ab0, 0.5, 0.5)));
+      g.add(box(4.96, 0.1, 0.24, METAL_D, 0, 0, 0.66));
+      g.add(box(4.96, 0.1, 0.24, METAL_D, 0, 0, -0.66));
+      for (const sx of [-2.2, 0, 2.2]) g.add(box(0.34, 0.32, 1.58, ORANGE, sx, 0, 0));
+      return g;
+    },
+  },
+  aileron: {
+    name: 'エルロン', cat: '動力', desc: 'ロールを制御する可動翼', color: '#d08a4a',
+    cells: [1.6, 0.25, 0.6], mass: 3, friction: 0.6, collider: 'box',
+    controlSurface: 'roll', surfaceArea: 1.2,
+    props: { deflection: { label: '舵角', type: 'range', min: 0.2, max: 1.5, step: 0.05, def: 1 }, ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(1.54, 0.2, 0.54, M(0xc8803c, 0.55, 0.4)));
+      g.add(box(1.56, 0.06, 0.1, METAL_D, 0, 0, 0.24));
+      g.add(cyl(0.05, 0.05, 0.6, METAL_D, 0, 0, -0.3, 'x', 8));
+      return g;
+    },
+  },
+  elevator: {
+    name: 'エレベーター', cat: '動力', desc: 'ピッチを制御する可動翼', color: '#d0a04a',
+    cells: [1.6, 0.25, 0.6], mass: 3, friction: 0.6, collider: 'box',
+    controlSurface: 'pitch', surfaceArea: 1.2,
+    props: { deflection: { label: '舵角', type: 'range', min: 0.2, max: 1.5, step: 0.05, def: 1 }, ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(1.54, 0.2, 0.54, M(0xc8a03c, 0.55, 0.4)));
+      g.add(box(1.56, 0.06, 0.1, METAL_D, 0, 0, 0.24));
+      g.add(cyl(0.05, 0.05, 0.6, METAL_D, 0, 0, -0.3, 'x', 8));
+      return g;
+    },
+  },
+  rudder: {
+    name: 'ラダー', cat: '動力', desc: 'ヨーを制御する垂直尾翼', color: '#b87a8a',
+    cells: [0.4, 1.6, 1.0], mass: 3, friction: 0.6, collider: 'box',
+    controlSurface: 'yaw', surfaceArea: 1.0,
+    props: { deflection: { label: '舵角', type: 'range', min: 0.2, max: 1.5, step: 0.05, def: 1 }, ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.2, 1.5, 0.9, M(0xa86a7a, 0.6, 0.4)));
+      g.add(cyl(0.05, 0.05, 1.0, METAL_D, 0, 1.0, 0, 'y', 8));
+      g.add(box(0.24, 0.3, 0.94, ORANGE, 0, -0.6, 0));
+      return g;
+    },
+  },
+
+  // ---------------- FLIGHT: AIRSHIP ----------------
+  ballast: {
+    name: 'バラスト', cat: '浮遊', desc: '重りで浮力を相殺する錘', color: '#5a5248',
+    cells: [1, 1, 1], mass: 60, friction: 0.85, collider: 'box', ballast: 55,
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.95, 0.95, 0.95, M(0x4a443c, 0.6, 0.7)));
+      g.add(box(0.97, 0.14, 0.97, M(0x6a8aa8, 0.5, 0.4), 0, 0.2, 0));
+      return g;
+    },
+  },
+  gas_vent: {
+    name: 'ガスベント', cat: '浮遊', desc: 'キーを押している間ガスを放出(降下)', color: '#8ab8d8',
+    cells: [0.8, 0.8, 0.8], mass: 4, friction: 0.7, collider: 'box',
+    powered: true, power: 1, draw: 1, vent: true,
+    props: { ctrl: CTRL_PROP, keyP: KEY_P, keyN: KEY_N },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.7, 0.7, 0.7, M(0x5a8aa8, 0.55, 0.4)));
+      g.add(cyl(0.12, 0.16, 0.5, METAL_D, 0, 0.55, 0, 'y', 10));
+      g.add(box(0.72, 0.1, 0.72, ACC, 0, 0.1, 0));
+      return g;
+    },
+  },
+  balloon_s: {
+    name: '小型気球', cat: '浮遊', desc: '小型の浮力気球', color: '#e0a0b8',
+    cells: [1.2, 1.2, 1.2], mass: 2, friction: 0.4, collider: 'box',
+    lift: 160,
+    mesh: () => {
+      const g = new THREE.Group();
+      const b = sph(0.55, M(0xe08aa8, 0.5)); b.scale.y = 1.15; g.add(b);
+      g.add(box(0.4, 0.24, 0.4, METAL_D, 0, -0.62, 0));
+      return g;
+    },
+  },
+
+  // ---------------- FLIGHT: CONTROL ----------------
+  fc_unit: {
+    name: 'フライトコントローラー', cat: '制御', desc: '姿勢安定・高度維持・空中停止を有効化', color: '#4a8ac8',
+    cells: [0.7, 0.5, 0.7], mass: 3, friction: 0.7, collider: 'box',
+    flightController: true,
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.6, 0.4, 0.6, M(0x3a6aa8, 0.5, 0.5)));
+      g.add(box(0.62, 0.1, 0.62, ACC, 0, 0.2, 0));
+      g.add(sph(0.08, M(0x66bb6a, 0.3, 0, { emissive: 0x33cc55, emissiveIntensity: 1.4 }), 0, 0.28, 0));
+      for (let i = 0; i < 4; i++) g.add(box(0.1, 0.12, 0.1, METAL_D, (i % 2 ? 0.25 : -0.25), -0.26, (i < 2 ? 0.25 : -0.25)));
+      return g;
+    },
+  },
+  alt_hold_unit: {
+    name: '高度維持コンピューター', cat: '制御', desc: '高度維持(Hキー)を有効化', color: '#8ac84a',
+    cells: [0.7, 0.5, 0.7], mass: 3, friction: 0.7, collider: 'box',
+    altHold: true,
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.6, 0.4, 0.6, M(0x5a8a3a, 0.5, 0.5)));
+      g.add(box(0.62, 0.08, 0.62, METAL_D, 0, 0.2, 0));
+      g.add(box(0.4, 0.16, 0.05, M(0x222831, 0.3, 0, { emissive: 0x33dd66, emissiveIntensity: 0.9 }), 0, 0.05, 0.31));
+      return g;
+    },
+  },
+
+  // ---------------- POWER TRANSMISSION ----------------
+  // shaft/gear are passive rotors: they spin when physically coupled
+  // (touching) to a driven rotor — motor -> shaft -> propeller works.
+  shaft: {
+    name: 'シャフト', cat: '動力', desc: '回転を伝達する軸 (軸:ローカルX)', color: '#8a7a5a',
+    cells: [2.2, 0.45, 0.45], mass: 8, friction: 0.7, collider: 'box',
+    passive: true,
+    rotor: { axis: 'x', maxRpm: 6000 },
+    mesh: () => {
+      const g = new THREE.Group();
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      rotor.add(cyl(0.14, 0.14, 2.1, METAL, 0, 0, 0, 'x', 10));
+      for (const sx of [-0.8, 0, 0.8]) rotor.add(cyl(0.2, 0.2, 0.12, METAL_D, sx, 0, 0, 'x', 10));
+      g.add(rotor);
+      g.add(cyl(0.08, 0.08, 2.3, METAL_D, 0, 0, 0, 'x', 8));
+      return g;
+    },
+  },
+  gear_s: {
+    name: '小ギア', cat: '動力', desc: '回転を減速伝達する歯車 (軸:ローカルX)', color: '#9a8a4a',
+    cells: [1.2, 1.2, 0.4], mass: 6, friction: 0.7, collider: 'box',
+    passive: true,
+    rotor: { axis: 'x', maxRpm: 4000, gear: true, teeth: 12 },
+    mesh: () => {
+      const g = new THREE.Group();
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      rotor.add(cyl(0.5, 0.5, 0.3, M(0xb08a3a, 0.5, 0.7), 0, 0, 0, 'x', 18));
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * Math.PI * 2;
+        const t = box(0.12, 0.12, 0.3, M(0xb08a3a, 0.5, 0.7), 0, Math.cos(a) * 0.55, Math.sin(a) * 0.55);
+        t.rotation.x = a; rotor.add(t);
+      }
+      g.add(rotor);
+      return g;
+    },
+  },
+  gear_l: {
+    name: '大ギア', cat: '動力', desc: '大減速比の歯車 (軸:ローカルX)', color: '#8a7a3a',
+    cells: [1.8, 1.8, 0.4], mass: 14, friction: 0.7, collider: 'box',
+    passive: true,
+    rotor: { axis: 'x', maxRpm: 2500, gear: true, teeth: 24 },
+    mesh: () => {
+      const g = new THREE.Group();
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      rotor.add(cyl(0.8, 0.8, 0.34, M(0xa07a30, 0.5, 0.7), 0, 0, 0, 'x', 22));
+      for (let i = 0; i < 24; i++) {
+        const a = i / 24 * Math.PI * 2;
+        const t = box(0.12, 0.12, 0.34, M(0xa07a30, 0.5, 0.7), 0, Math.cos(a) * 0.88, Math.sin(a) * 0.88);
+        t.rotation.x = a; rotor.add(t);
+      }
+      g.add(rotor);
+      return g;
+    },
+  },
+
+  // ---------------- SUSPENSION / STEERING ----------------
+  shock_absorber: {
+    name: 'ショックアブソーバー', cat: '可動', desc: 'ばね+ダンパーの直動サスペンション (軸:ローカルX)', color: '#4a7a5a',
+    cells: [1.6, 0.5, 0.5], mass: 5, friction: 0.7, collider: 'box',
+    jointAxis: true, prismatic: true,
+    suspension: { k: 320, c: 30 },
+    props: {
+      stiffness: { label: 'ばね剛性', type: 'range', min: 50, max: 1200, step: 10, def: 320 },
+      damping: { label: '減衰', type: 'range', min: 0, max: 120, step: 1, def: 30 },
+      preload: { label: 'プリロード', type: 'range', min: -0.3, max: 0.3, step: 0.02, def: 0 },
+    },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(cyl(0.14, 0.14, 1.5, METAL_D, 0, 0, 0, 'x', 10));
+      // spring: helix of torus segments approximated by stacked rings
+      for (let i = 0; i < 7; i++) {
+        const t = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 6, 12), M(0x66bb6a, 0.5, 0.6));
+        t.rotation.y = Math.PI / 2; t.position.x = -0.6 + i * 0.2; g.add(t);
+      }
+      g.add(cyl(0.1, 0.1, 0.3, METAL, -0.85, 0, 0, 'x', 8));
+      g.add(cyl(0.1, 0.1, 0.3, METAL, 0.85, 0, 0, 'x', 8));
+      return g;
+    },
+  },
+  steering_servo: {
+    name: 'ステアリングサーボ', cat: '可動', desc: '近くの車輪を左右に操舵する', color: '#8a6ac8',
+    cells: [0.8, 0.6, 0.8], mass: 6, friction: 0.7, collider: 'box',
+    powered: true, power: 1.2, draw: 1.2, steering: true,
+    props: { dir: { label: '方向', type: 'dir' }, maxAngle: { label: '最大角(度)', type: 'range', min: 10, max: 60, step: 5, def: 35 } },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.7, 0.5, 0.7, M(0x5a4a8a, 0.5, 0.6)));
+      const arm = box(0.08, 0.5, 0.08, METAL_D, 0.3, 0.2, 0); g.add(arm);
+      g.add(cyl(0.16, 0.16, 0.2, METAL_D, 0, 0.32, 0, 'y', 10));
+      g.add(box(0.72, 0.08, 0.72, ACC, 0, 0.24, 0));
+      return g;
+    },
+  },
+
+  // ---------------- ROTARY MOTORS ----------------
+  // rotorMotor: applies reaction torque to its own body around rotor.axis
+  // and spins the rotor visual at the commanded RPM fraction.
+  rotary_motor_s: {
+    name: '小型ロータリーモーター', cat: '動力', desc: '回転トルクを発生するモーター', color: '#7a8a9a',
+    cells: [0.8, 0.8, 0.8], mass: 6, friction: 0.7, collider: 'box',
+    powered: true, power: 3, draw: 3, rotorMotor: true,
+    rotor: { axis: 'x', maxRpm: 6000 },
+    props: {
+      rpm: { label: '回転指令(-1〜1)', type: 'range', min: -1, max: 1, step: 0.05, def: 0 },
+      dir: { label: '方向', type: 'dir' },
+    },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.7, 0.7, 0.7, M(0x4a5a6a, 0.5, 0.7)));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      rotor.add(cyl(0.3, 0.3, 0.1, METAL_D, 0, 0, 0, 'x', 16));
+      for (let i = 0; i < 3; i++) { const s = box(0.55, 0.08, 0.08, METAL, 0, 0, 0); s.rotation.x = i * Math.PI / 3; rotor.add(s); }
+      g.add(rotor);
+      g.add(cyl(0.12, 0.12, 0.9, METAL_D, 0, 0, 0, 'x', 8));
+      return g;
+    },
+  },
+  rotary_motor_l: {
+    name: '大型ロータリーモーター', cat: '動力', desc: '高トルクのロータリーモーター', color: '#6a7a8a',
+    cells: [1.2, 1.2, 1.2], mass: 18, friction: 0.7, collider: 'box',
+    powered: true, power: 8, draw: 7, rotorMotor: true,
+    rotor: { axis: 'x', maxRpm: 3500 },
+    props: {
+      rpm: { label: '回転指令(-1〜1)', type: 'range', min: -1, max: 1, step: 0.05, def: 0 },
+      dir: { label: '方向', type: 'dir' },
+    },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(1.05, 1.05, 1.05, M(0x3e4e5e, 0.5, 0.75)));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      rotor.add(cyl(0.45, 0.45, 0.14, METAL_D, 0, 0, 0, 'x', 18));
+      for (let i = 0; i < 4; i++) { const s = box(0.85, 0.1, 0.1, METAL, 0, 0, 0); s.rotation.x = i * Math.PI / 4; rotor.add(s); }
+      g.add(rotor);
+      g.add(cyl(0.16, 0.16, 1.3, METAL_D, 0, 0, 0, 'x', 8));
+      return g;
+    },
+  },
+  hrpm_motor: {
+    name: '高回転モーター', cat: '動力', desc: '軽量・高RPMのモーター', color: '#9a8a5a',
+    cells: [0.7, 0.7, 0.7], mass: 4, friction: 0.7, collider: 'box',
+    powered: true, power: 1.5, draw: 2.5, rotorMotor: true,
+    rotor: { axis: 'x', maxRpm: 14000 },
+    props: {
+      rpm: { label: '回転指令(-1〜1)', type: 'range', min: -1, max: 1, step: 0.05, def: 0 },
+      dir: { label: '方向', type: 'dir' },
+    },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(0.6, 0.6, 0.6, M(0x6a5a3e, 0.5, 0.7)));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      rotor.add(cyl(0.26, 0.26, 0.08, METAL_D, 0, 0, 0, 'x', 20));
+      g.add(rotor);
+      g.add(cyl(0.1, 0.1, 0.8, METAL_D, 0, 0, 0, 'x', 8));
+      return g;
+    },
+  },
+  htq_motor: {
+    name: '高トルクモーター', cat: '動力', desc: '低速・高トルクのモーター', color: '#5a6a7a',
+    cells: [1.4, 1.4, 1.4], mass: 30, friction: 0.7, collider: 'box',
+    powered: true, power: 14, draw: 10, rotorMotor: true,
+    rotor: { axis: 'x', maxRpm: 1800 },
+    props: {
+      rpm: { label: '回転指令(-1〜1)', type: 'range', min: -1, max: 1, step: 0.05, def: 0 },
+      dir: { label: '方向', type: 'dir' },
+    },
+    mesh: () => {
+      const g = new THREE.Group();
+      g.add(box(1.2, 1.2, 1.2, M(0x3a4a5a, 0.55, 0.8)));
+      const rotor = new THREE.Group(); rotor.name = 'rotor';
+      rotor.add(cyl(0.55, 0.55, 0.18, METAL_D, 0, 0, 0, 'x', 20));
+      for (let i = 0; i < 4; i++) { const s = box(1.0, 0.12, 0.12, METAL, 0, 0, 0); s.rotation.x = i * Math.PI / 4; rotor.add(s); }
+      g.add(rotor);
+      g.add(cyl(0.18, 0.18, 1.5, METAL_D, 0, 0, 0, 'x', 8));
+      return g;
+    },
+  },
+
+  // ---------------- LOGIC / AUTOMATION ----------------
+  // logic: kind key consumed by LogicSystem. Adjacent logic parts are
+  // auto-wired; powered parts with ctrl:'logic' adopt neighbour output.
+  sensor_distance: {
+    name: '距離センサー', cat: '回路', desc: '最近接物体までの距離 (0-1)', color: '#4a6a9a',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'distance',
+    mesh: () => logicMesh(0x4a9adf, '眼'),
+  },
+  sensor_altitude: {
+    name: '高度センサー', cat: '回路', desc: '地面からの高度 (0-1)', color: '#4a9adf',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'altitude',
+    mesh: () => logicMesh(0x4ab0df, '高'),
+  },
+  sensor_speed: {
+    name: '速度センサー', cat: '回路', desc: '機体速度 (0-1)', color: '#4ac8df',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'speed',
+    mesh: () => logicMesh(0x4ac8df, '速'),
+  },
+  sensor_tilt: {
+    name: '傾斜センサー', cat: '回路', desc: '機体の傾き (0=水平)', color: '#c8a04a',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'tilt',
+    mesh: () => logicMesh(0xc8a04a, '傾'),
+  },
+  sensor_battery: {
+    name: 'バッテリーセンサー', cat: '回路', desc: '残量割合 (0-1)', color: '#66bb6a',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'battery',
+    mesh: () => logicMesh(0x66bb6a, '電'),
+  },
+  sensor_rotation: {
+    name: '回転センサー', cat: '回路', desc: '隣接ローターの回転率 (0-1)', color: '#b06adf',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'rotation',
+    mesh: () => logicMesh(0xb06adf, '転'),
+  },
+  sensor_contact: {
+    name: '接触センサー', cat: '回路', desc: '静止・接地時に1', color: '#df6a5a',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'contact',
+    mesh: () => logicMesh(0xdf6a5a, '接'),
+  },
+  sensor_depth: {
+    name: '水深センサー', cat: '回路', desc: '水面からの深さ (0-1)', color: '#4ab8c8',
+    cells: [0.6, 0.6, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'depth',
+    mesh: () => logicMesh(0x4ab8c8, '深'),
+  },
+  logic_and: {
+    name: 'ANDゲート', cat: '回路', desc: '全入力がONで出力ON', color: '#8a8a9a',
+    cells: [0.6, 0.5, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'and',
+    mesh: () => logicMesh(0x9a9ab0, 'AND'),
+  },
+  logic_or: {
+    name: 'ORゲート', cat: '回路', desc: 'いずれかの入力がONで出力ON', color: '#8a8a9a',
+    cells: [0.6, 0.5, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'or',
+    mesh: () => logicMesh(0x9a9ab0, 'OR'),
+  },
+  logic_not: {
+    name: 'NOTゲート', cat: '回路', desc: '入力を反転', color: '#8a8a9a',
+    cells: [0.6, 0.5, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'not',
+    mesh: () => logicMesh(0x9a9ab0, 'NOT'),
+  },
+  logic_xor: {
+    name: 'XORゲート', cat: '回路', desc: '入力が異なる時ON', color: '#8a8a9a',
+    cells: [0.6, 0.5, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'xor',
+    mesh: () => logicMesh(0x9a9ab0, 'XOR'),
+  },
+  logic_timer: {
+    name: 'タイマー', cat: '回路', desc: '入力ON後に遅延して出力', color: '#b08a4a',
+    cells: [0.7, 0.5, 0.7], mass: 2, friction: 0.7, collider: 'box', logic: 'timer',
+    props: {
+      onTime: { label: 'ON遅延(秒)', type: 'range', min: 0, max: 10, step: 0.1, def: 1 },
+      offTime: { label: 'OFF遅延(秒)', type: 'range', min: 0, max: 10, step: 0.1, def: 1 },
+    },
+    mesh: () => logicMesh(0xd0a05a, 'TMR'),
+  },
+  logic_delay: {
+    name: 'ディレイ', cat: '回路', desc: '信号を遅延させる', color: '#b08a4a',
+    cells: [0.7, 0.5, 0.7], mass: 2, friction: 0.7, collider: 'box', logic: 'delay',
+    props: { delay: { label: '遅延(秒)', type: 'range', min: 0, max: 5, step: 0.1, def: 0.5 } },
+    mesh: () => logicMesh(0xd0a05a, 'DLY'),
+  },
+  logic_latch: {
+    name: 'ラッチ', cat: '回路', desc: '入力でON/OFFを保持', color: '#b04a8a',
+    cells: [0.6, 0.5, 0.6], mass: 2, friction: 0.7, collider: 'box', logic: 'latch',
+    mesh: () => logicMesh(0xd06ab0, 'LAT'),
+  },
+  logic_comparator: {
+    name: 'コンパレーター', cat: '回路', desc: '入力信号を閾値で判定', color: '#4ab0c8',
+    cells: [0.7, 0.5, 0.7], mass: 2, friction: 0.7, collider: 'box', logic: 'comparator',
+    props: {
+      threshold: { label: '閾値', type: 'range', min: 0, max: 1, step: 0.05, def: 0.5 },
+      mode: { label: '比較', type: 'select', def: 'gt', options: { gt: 'A > 閾値', lt: 'A < 閾値', eq: 'A ≈ 閾値' } },
+    },
+    mesh: () => logicMesh(0x4ab0c8, 'CMP'),
+  },
+  logic_oscillator: {
+    name: '発振器', cat: '回路', desc: '一定周期でON/OFFを繰り返す', color: '#c85a8a',
+    cells: [0.7, 0.5, 0.7], mass: 2, friction: 0.7, collider: 'box', logic: 'oscillator',
+    props: { period: { label: '周期(秒)', type: 'range', min: 0.2, max: 10, step: 0.1, def: 2 } },
+    mesh: () => logicMesh(0xe06ab8, 'OSC'),
+  },
+  logic_pulse: {
+    name: 'パルス発生器', cat: '回路', desc: '入力立上りで短パルス出力', color: '#c85a4a',
+    cells: [0.7, 0.5, 0.7], mass: 2, friction: 0.7, collider: 'box', logic: 'pulse',
+    props: { period: { label: '周期(秒)', type: 'range', min: 0.2, max: 10, step: 0.1, def: 1 } },
+    mesh: () => logicMesh(0xe07a5a, 'PLS'),
+  },
 };
 
-export const CATEGORIES = ['構造', '車輪', '可動', '動力', '制御', '浮遊', '運搬', 'センサー'];
+// shared visual for logic parts: dark body + glowing label plate
+function logicMesh(color, label) {
+  const g = new THREE.Group();
+  g.add(box(0.56, 0.44, 0.56, M(0x22262e, 0.6, 0.4)));
+  g.add(box(0.58, 0.1, 0.58, M(color, 0.4, 0.2, { emissive: color, emissiveIntensity: 0.55 }), 0, 0.18, 0));
+  // port studs on 4 sides
+  for (const [x, z] of [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) {
+    g.add(cyl(0.05, 0.05, 0.08, METAL_D, x, -0.05, z, 'y', 6));
+  }
+  return g;
+}
+
+export const CATEGORIES = ['構造', '車輪', '可動', '動力', '制御', '浮遊', '運搬', 'センサー', '回路'];
 export const G = 0.5; // meters per cell
 
 // rotated cell dims for yaw index (legacy — prefer partQuat + aabbDims)

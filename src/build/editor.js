@@ -135,7 +135,11 @@ export class Editor {
   serialize() { return this.machine.serialize(); }
 
   _emitStats() {
-    if (this.onStats) this.onStats(this.machine.stats());
+    if (this.onStats) {
+      const s = this.machine.stats();
+      s.warnings = this._lastWarnings || [];
+      this.onStats(s);
+    }
   }
 
   // ---------- picking ----------
@@ -698,6 +702,77 @@ export class Editor {
     pos.setXYZ(0, base.x, base.y, base.z);
     pos.setXYZ(1, st.com[0] * G, st.com[1] * G, st.com[2] * G);
     pos.needsUpdate = true;
+    this._updateThrustViz(st);
+    this._updateWarnings(st);
+  }
+
+  // ---------- flight build-mode visualization ----------
+  _thrustViz = null;
+  _updateThrustViz(stats) {
+    if (!this._thrustViz) {
+      this._thrustViz = new THREE.Group();
+      this.scene.add(this._thrustViz);
+    }
+    const grp = this._thrustViz;
+    while (grp.children.length) grp.remove(grp.children[0]);
+    const st = stats || this.machine.stats();
+    for (const p of this.machine.parts) {
+      const def = PARTS[p.type];
+      let axis = null, color = 0x4fc3f7, len = 1;
+      if (def.liftFan || def.thrustY) { axis = _v2.set(0, 1, 0); color = 0x4fc3f7; len = 1.6; }
+      else if (def.propeller) { axis = _v2.set(0, 0, 1); color = 0xffa040; len = 1.8; }
+      else if (def.thruster) {
+        const a = def.thrusterAxis || 'z';
+        axis = a === 'x' ? _v2.set(1, 0, 0) : a === 'y' ? _v2.set(0, 1, 0) : _v2.set(0, 0, 1);
+        color = 0x66bb6a; len = 1.4;
+      } else if (def.lift) { axis = _v2.set(0, 1, 0); color = 0xffe08a; len = 2.2; }
+      else if (def.wing) { axis = _v2.set(0, 1, 0); color = 0x8ab4ff; len = 1.2; }
+      else continue;
+      const q = partQuat(p).clone();
+      const tilt = p.props?.tilt || 0;
+      if (tilt) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), tilt * Math.PI / 180));
+      const dir = axis.clone().applyQuaternion(q).normalize();
+      const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(p.pos[0] * G, p.pos[1] * G, p.pos[2] * G),
+        len * (0.6 + Math.min(1, (def.power || def.lift || 100) / 400)), color, 0.25, 0.15);
+      grp.add(arrow);
+    }
+    // machine forward/up axes at COM
+    if (this._axisHelpers == null) {
+      this._axisHelpers = new THREE.Group();
+      this.scene.add(this._axisHelpers);
+    }
+    const ah = this._axisHelpers;
+    while (ah.children.length) ah.remove(ah.children[0]);
+    const com = new THREE.Vector3(st.com[0] * G, st.com[1] * G, st.com[2] * G);
+    ah.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), com, 1.6, 0xffd27a, 0.3, 0.18)); // 前方
+    ah.add(new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), com, 1.6, 0x66ff88, 0.3, 0.18)); // 上方向
+  }
+
+  _warningsCache = '';
+  _updateWarnings(st) {
+    // compute flight capability warnings -> appended to stats display
+    const warns = [];
+    let liftPower = 0, hasBattery = false, hasSeat = false, hasFlightPart = false;
+    for (const p of this.machine.parts) {
+      const d = PARTS[p.type];
+      if (d.liftFan || d.propeller || d.thruster || d.lift || d.wing) hasFlightPart = true;
+      if (d.liftFan) liftPower += d.power * (p.props?.throttle ?? 1);
+      if (d.battery) hasBattery = true;
+      if (d.seat) hasSeat = true;
+    }
+    if (hasFlightPart) {
+      const weight = st.mass * 9.81;
+      if (liftPower > 0 && liftPower < weight * 0.85) warns.push('リフト推力が不足している可能性');
+      if (liftPower === 0 && !this.machine.parts.some(p => PARTS[p.type].lift)) warns.push('浮上手段がありません');
+      if (!hasBattery) warns.push('バッテリーがありません');
+      if (!hasSeat) warns.push('操縦席がありません（重心側ボディで制御）');
+    }
+    const key = warns.join('|');
+    if (key !== this._warningsCache) {
+      this._warningsCache = key;
+      this._lastWarnings = warns;
+      this._emitStats();
+    }
   }
 
   clearVisuals() {
@@ -706,6 +781,8 @@ export class Editor {
     this._jointDirty = true;
     if (this._jointLines) { this.scene.remove(this._jointLines); this._jointLines = null; }
     if (this._comMarker) { this.scene.remove(this._comMarker, this._comLine); this._comMarker = null; }
+    if (this._thrustViz) { this.scene.remove(this._thrustViz); this._thrustViz = null; }
+    if (this._axisHelpers) { this.scene.remove(this._axisHelpers); this._axisHelpers = null; }
     if (this._selBox3) { this.scene.remove(this._selBox3); this._selBox3 = null; }
     this.ghost.visible = false;
     if (this._selBox3) this._selBox3.visible = false;

@@ -100,6 +100,22 @@
   #stats{position:absolute;left:10px;bottom:10px;background:var(--panel);border:1px solid var(--line);
     border-radius:8px;padding:8px 12px;font-size:12px;color:var(--dim);line-height:1.7}
   #stats b{color:var(--txt)}
+  /* flight hud */
+  #flighthud{position:absolute;top:64px;left:10px;width:230px;background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;display:none}
+  #flighthud .fh-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;margin-top:6px}
+  #flighthud .fh-grid span{color:var(--dim)}
+  #flighthud .fh-grid b{color:var(--txt);font-weight:600;text-align:right}
+  #fh-modes{display:flex;gap:4px;margin-top:8px}
+  .fh-mode-btn{flex:1;font-size:11px;padding:4px 2px}
+  .fh-mode-btn.on{background:var(--acc);color:#081018}
+  #fh-toggles{display:flex;gap:4px;margin-top:6px}
+  .fh-tgl{flex:1;font-size:11px;padding:4px 2px;opacity:.55}
+  .fh-tgl.on{opacity:1;border-color:var(--acc);color:var(--acc)}
+  #fh-batt{height:6px;background:#0c1420;border-radius:3px;overflow:hidden;margin-top:6px}
+  #fh-batt>i{display:block;height:100%;background:linear-gradient(90deg,#2e9fd8,#66bb6a)}
+  #fh-thrust{margin-top:4px;color:var(--acc2);font-size:11px}
+  #fh-att-canvas{width:96px;height:96px;display:block;margin:4px auto 0}
   /* test hud */
   #testhud{position:absolute;top:64px;right:10px;width:200px;background:var(--panel);
     border:1px solid var(--line);border-radius:10px;padding:12px;font-size:12px;display:none}
@@ -247,6 +263,29 @@
     <div style="margin-top:10px">バッテリー</div>
     <div class="bar"><i id="th-batt" style="width:100%"></i></div>
     <div id="th-engines" style="color:var(--acc2)">エンジン: OFF [Space]</div>
+  </div>
+  <div id="flighthud">
+    <canvas id="fh-att-canvas" width="96" height="96"></canvas>
+    <div class="fh-grid">
+      <span>高度 AGL</span><b id="fh-alt">0 m</b>
+      <span>対地速度</span><b id="fh-spd">0 m/s</b>
+      <span>昇降速度</span><b id="fh-vs">0 m/s</b>
+      <span>機首方位</span><b id="fh-hdg">0°</b>
+      <span>ピッチ/ロール</span><b id="fh-att">0°/0°</b>
+      <span>状態</span><b id="fh-state">-</b>
+    </div>
+    <div id="fh-modes">
+      <button class="tb-btn fh-mode-btn" data-mode="simple">簡単</button>
+      <button class="tb-btn fh-mode-btn" data-mode="advanced">詳細</button>
+      <button class="tb-btn fh-mode-btn" data-mode="custom">カスタム</button>
+    </div>
+    <div id="fh-toggles">
+      <button class="tb-btn fh-tgl" id="fh-alt-hold">高度維持 [H]</button>
+      <button class="tb-btn fh-tgl" id="fh-level">水平補正 [L]</button>
+    </div>
+    <div id="fh-batt"><i style="width:100%"></i></div>
+    <div id="fh-thrust">推力余裕 0%</div>
+    <div id="fh-mode" style="margin-top:4px;color:var(--dim);font-size:11px"></div>
   </div>
   <div id="goal"></div>
   <div id="toast"></div>

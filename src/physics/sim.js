@@ -1,9 +1,13 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { PARTS, G, rotDims, partQuat, partAxisX, partForward, aabbDims } from '../parts/defs.js';
+import { FlightControl } from '../flight/flight.js';
+import { RotationSystem } from '../rotor/rotation.js';
+import { LogicSystem } from '../logic/logic.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const Q = () => new THREE.Quaternion();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // Fixed physics step
 export const PHYS_DT = 1 / 60;
@@ -21,6 +25,10 @@ export class Sim {
     this.time = 0;
     this.waterLevel = -999;
     this.terrainFriction = 0.9;
+    this.groundY = null;      // terrain height under spawn (for flight telemetry)
+    this.flight = new FlightControl(this);
+    this.rotors = new RotationSystem();
+    this.logic = new LogicSystem(this);
     this._tmpM = new THREE.Matrix4();
     this._tmpV = new THREE.Vector3();
     this._tmpV2 = new THREE.Vector3();
@@ -29,7 +37,7 @@ export class Sim {
 
   async init() { await RAPIER.init(); }
 
-  dispose() { if (this.world) { this.world.free(); this.world = null; } this.bodies = []; this.partBody.clear(); this.jointMotors = []; this.props = []; }
+  dispose() { if (this.world) { this.world.free(); this.world = null; } this.bodies = []; this.partBody.clear(); this.jointMotors = []; this.props = []; this.rotors && this.rotors.clear(); }
 
   // machine: Machine instance; plan: machine.buildPlan(); spawn: {pos:V3, yaw}
   // terrainMesh: THREE.Mesh used to build trimesh collider; waterLevel
@@ -112,8 +120,39 @@ export class Sim {
           localQuat: pq,
           groupIndex: gi,
         });
+        this.rotors.register(part.id, def);
       }
     });
+
+    // ---- rotor coupling: touching rotors transmit rotation ----
+    // motor -> shaft -> propeller works through physical contact.
+    {
+      const rlist = [];
+      for (const [pid, pb] of this.partBody) {
+        const u = this.rotors.unit(pid);
+        if (u) rlist.push({ pid, pb, u });
+      }
+      const box = e => {
+        const d = aabbDims(e.pb.def.cells, e.pb.localQuat);
+        return { c: e.pb.localPos, h: [d[0] * G / 2 + 0.08, d[1] * G / 2 + 0.08, d[2] * G / 2 + 0.08] };
+      };
+      const boxes = rlist.map(box);
+      for (let i = 0; i < rlist.length; i++) for (let j = i + 1; j < rlist.length; j++) {
+        const A = boxes[i], B = boxes[j];
+        const touch = !(Math.abs(A.c.x - B.c.x) > A.h[0] + B.h[0] ||
+                        Math.abs(A.c.y - B.c.y) > A.h[1] + B.h[1] ||
+                        Math.abs(A.c.z - B.c.z) > A.h[2] + B.h[2]);
+        if (!touch) continue;
+        const ra = rlist[i].u.def.rotor || {}, rb = rlist[j].u.def.rotor || {};
+        if (ra.gear && rb.gear) {
+          // meshed gears: ratio = teeth ratio, counter-rotating
+          const teethA = ra.teeth || 12, teethB = rb.teeth || 12;
+          this.rotors.couple(rlist[i].pid, rlist[j].pid, teethA / teethB, -1);
+        } else {
+          this.rotors.couple(rlist[i].pid, rlist[j].pid, 1, 1);
+        }
+      }
+    }
 
     // ---- joints ----
     // anchor/axis stored in machine-local space; bodies share initial frame => same local coords
@@ -140,6 +179,16 @@ export class Sim {
         anchorLocal: V(anchor.x, anchor.y, anchor.z),
         kind: j.kind, wheel: j.wheel, owner: ownerInfo,
       };
+      // suspension: record rest separation along the slide axis so the
+      // spring knows its free length (part centers, body-local coords)
+      if (j.kind === 'prismatic' && ownerInfo?.def?.suspension && ownerInfo.pb) {
+        const otherBody = ownerInfo.pb.body === bA ? bB : bA;
+        const otherPb = [...this.partBody.values()].find(q => q.body === otherBody);
+        if (otherPb) {
+          const d = otherPb.localPos.clone().sub(ownerInfo.pb.localPos);
+          motor.restRel = d.dot(motor.axisLocal);
+        }
+      }
       this.jointMotors.push(motor);
     }
 
@@ -195,6 +244,7 @@ export class Sim {
       for (const b of this.bodies) { b.resetForces(); b.resetTorques(); }
       this._applyControls(input, h);
       this._applyEnvironment(h);
+      this.rotors.update(h);
       this.world.step();
       this.time += h;
       acc -= h; steps++;
@@ -206,16 +256,33 @@ export class Sim {
       }
     }
     if (input.enginesOn && this.charge > 0) {
+      // ---- power budget: brownout in the last ~8% of charge, allocated
+      // by part priority so critical systems keep running longest ----
+      const users = [];
       let draw = 0;
       for (const [, pb] of this.partBody) {
         const d = pb.def;
-        if (!d.powered || !d.draw) continue;
-        const act = 0.25 + 0.75 * Math.abs(input.throttle || 0);
+        if (!d.powered || !d.draw) { pb._powerScale = 1; continue; }
+        const act = pb._thrustOut != null ? pb._thrustOut : (0.25 + 0.75 * Math.abs(input.throttle || 0));
+        const pri = pb.part.props?.priority ?? d.priority ?? 1;
+        users.push({ pb, w: d.draw * act, pri });
         draw += d.draw * act;
+      }
+      // brownout: below 8% charge, usable power shrinks toward zero
+      const brown = clamp(this.charge / Math.max(this.chargeMax * 0.08, 1), 0, 1);
+      let budget = draw * brown;
+      users.sort((a, b) => b.pri - a.pri);
+      for (const u of users) {
+        const s = draw > 0 ? clamp(budget / Math.max(u.w, 1e-6), 0, 1) : 1;
+        u.pb._powerScale = Math.min(1, s);
+        budget -= u.w * u.pb._powerScale;
       }
       this.charge = Math.max(0, this.charge - draw * dt * 0.5);
       if (this.charge <= 0) input.enginesOn = false;
+    } else {
+      for (const [, pb] of this.partBody) pb._powerScale = 0;
     }
+    this.logic.update(dt);
     this.enginesOn = !!input.enginesOn;
   }
 
@@ -264,7 +331,7 @@ export class Sim {
           thr = throttle + steer * 0.9 * (side >= 0 ? 1 : -1) * Math.abs(throttle);
           thr = Math.max(-1, Math.min(1, thr));
         }
-        const tau = thr * def.power * sgn * this.torqueK;
+        const tau = thr * def.power * sgn * this.torqueK * (pb._powerScale ?? 1);
         pb.body.addTorque({ x: axW.x * tau, y: axW.y * tau, z: axW.z * tau }, true);
       } else if (m.owner && m.owner.def.jointAxis && m.owner.def.powered) {
         // actuator: equal & opposite torque on both bodies
@@ -272,10 +339,28 @@ export class Sim {
         const pprop = m.owner.part.props || {};
         const speed = pprop.speed ?? def.props?.speed?.def ?? 1;
         const sgn = pprop.dir === -1 ? -1 : 1;
-        const tau = sgn * speed * def.power * 9;
+        const tau = sgn * speed * def.power * 9 * (m.owner.pb?._powerScale ?? 1);
         const axW2 = this._axisWorld(m.bA, m.axisLocal);
         m.bA.addTorque({ x: -axW2.x * tau, y: -axW2.y * tau, z: -axW2.z * tau }, true);
         m.bB.addTorque({ x: axW2.x * tau, y: axW2.y * tau, z: axW2.z * tau }, true);
+      } else if (m.kind === 'prismatic' && m.owner?.def?.suspension) {
+        // spring-damper suspension: restore toward rest separation
+        const def = m.owner.def, sp = def.suspension;
+        const pprop = m.owner.part.props || {};
+        const k = pprop.stiffness ?? sp.k, c = pprop.damping ?? sp.c;
+        const pre = (pprop.preload ?? 0) * 0.5; // preload shifts rest point (m)
+        const axW = this._axisWorld(m.bA, m.axisLocal);
+        const tA = m.bA.translation(), tB = m.bB.translation();
+        const rel = (tB.x - tA.x) * axW.x + (tB.y - tA.y) * axW.y + (tB.z - tA.z) * axW.z;
+        const stretch = rel - (m.restRel || 0) - pre;
+        const lvA = m.bA.linvel(), lvB = m.bB.linvel();
+        const relVel = (lvB.x - lvA.x) * axW.x + (lvB.y - lvA.y) * axW.y + (lvB.z - lvA.z) * axW.z;
+        const F = clamp(-(k * stretch + c * relVel), -4000, 4000);
+        // equal & opposite along the slide axis at the joint anchor
+        const aA = this._localToWorld(m.bA, m.anchorLocal);
+        const aB = this._localToWorld(m.bB, m.anchorLocal);
+        m.bA.addForceAtPoint({ x: axW.x * F, y: axW.y * F, z: axW.z * F }, aA, true);
+        m.bB.addForceAtPoint({ x: -axW.x * F, y: -axW.y * F, z: -axW.z * F }, aB, true);
       } else if (m.kind === 'prismatic' && m.owner && m.owner.def.powered) {
         // linear actuator: equal & opposite forces along the slide axis,
         // applied at the joint anchor so no parasitic torque is introduced
@@ -283,7 +368,7 @@ export class Sim {
         const pprop = m.owner.part.props || {};
         const speed = pprop.speed ?? def.props?.speed?.def ?? 1;
         const sgn = pprop.dir === -1 ? -1 : 1;
-        const F = sgn * speed * def.power * 30 * this.torqueK;
+        const F = sgn * speed * def.power * 30 * this.torqueK * (m.owner.pb?._powerScale ?? 1);
         const axW3 = this._axisWorld(m.bA, m.axisLocal);
         const aA = this._localToWorld(m.bA, m.anchorLocal);
         const aB = this._localToWorld(m.bB, m.anchorLocal);
@@ -292,32 +377,43 @@ export class Sim {
       }
     }
 
-    // balloons: upward lift force at part position
-    for (const [, pb] of this.partBody) {
-      const def = pb.def;
-      if (!def.lift || !on) continue;
-      const t = pb.body.translation(), r = pb.body.rotation();
-      const bq = new THREE.Quaternion(r.x, r.y, r.z, r.w);
-      const p = this._partWorldPos(pb, t, bq);
-      pb.body.addForceAtPoint({ x: 0, y: def.lift, z: 0 }, { x: p.x, y: p.y, z: p.z }, true);
+    // steering servos: yaw nearby wheel bodies toward the steer input
+    if (steer !== 0) {
+      for (const [pid, pb] of this.partBody) {
+        const def = pb.def;
+        if (!def.steering) continue;
+        if (!on) break;
+        const sp = this.partWorldPosition(pid, this._tmpV);
+        const sgn = pb.part.props?.dir === -1 ? -1 : 1;
+        const tau = steer * def.power * this.torqueK * 8 * sgn * (pb._powerScale ?? 1);
+        for (const [, wpb] of this.partBody) {
+          if (!wpb.def.wheelR) continue;
+          const wt = this.partWorldPosition(wpb.part.id, this._tmpV2);
+          if (wt.distanceTo(sp) > 1.8) continue;
+          wpb.body.addTorque({ x: 0, y: tau, z: 0 }, true);
+        }
+      }
     }
-    // propellers: thrust along part local +Z
-    for (const [, pb] of this.partBody) {
+
+    // rotary motors: spin their rotor visual and apply reaction torque
+    // to their own body about the rotor axis (attitude / drive substitute)
+    for (const [pid, pb] of this.partBody) {
       const def = pb.def;
-      if (!def.propeller || !on) continue;
-      const thr = seatPB ? Math.abs(input.throttle || 0)
-        : (pb.part.props?.throttle ?? def.props?.throttle?.def ?? 1);
-      const dirSign = input.throttle < 0 ? -1 : 1;
-      const t = pb.body.translation(), r = pb.body.rotation();
-      const bq = new THREE.Quaternion(r.x, r.y, r.z, r.w);
-      const axis = def.thrustY ? V(0, 1, 0) : V(0, 0, 1);
-      const fwd = axis.applyQuaternion(pb.localQuat).applyQuaternion(bq);
-      const p = this._partWorldPos(pb, t, bq);
-      const F = def.power * thr * dirSign;
-      pb.body.addForceAtPoint({ x: fwd.x * F, y: fwd.y * F, z: fwd.z * F }, { x: p.x, y: p.y, z: p.z }, true);
-      // spin visual torque
-      pb.body.addTorque({ x: fwd.x * 2, y: fwd.y * 2, z: fwd.z * 2 }, true);
+      if (!def.rotorMotor) continue;
+      const cmd = (pb.part.props?.rpm ?? 0) * (pb.part.props?.dir === -1 ? -1 : 1);
+      const eff = (on ? cmd : 0) * (pb._powerScale ?? 1);
+      const axL = def.rotor.axis === 'x' ? V(1, 0, 0) : def.rotor.axis === 'z' ? V(0, 0, 1) : V(0, 1, 0);
+      const r = pb.body.rotation();
+      const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+      const axW = axL.clone().applyQuaternion(q);
+      const tau = -eff * def.power * this.torqueK * 3;
+      pb.body.addTorque({ x: axW.x * tau, y: axW.y * tau, z: axW.z * tau }, true);
+      this.rotors.setTarget(pid, eff);
+      pb._thrustOut = this.rotors.frac(pid);
     }
+
+    // flight systems: lift fans / propellers / thrusters / balloons / aero / attitude
+    this.flight.apply(h, input);
   }
 
   _axisWorld(body, axisLocal) {
@@ -362,25 +458,27 @@ export class Sim {
       const t = body.translation();
       const r = body.rotation();
       const bq = new THREE.Quaternion(r.x, r.y, r.z, r.w);
-      // submerged volume estimate: iterate parts of this body
-      let vSub = 0, partCount = 0;
+      // per-part buoyancy: force applied AT each submerged part -> hull tilts naturally
+      let anySub = false;
       for (const [pid, pb] of this.partBody) {
         if (pb.body !== body) continue;
-        partCount++;
         const dims = aabbDims(pb.def.cells, pb.localQuat);
         const wp = this._partWorldPos(pb, t, bq);
         const hM = dims[1] * Gm;
         const vol = dims[0] * dims[1] * dims[2] * Gm ** 3;
         const buoyMul = pb.def.buoyant || 1;
         const frac = Math.max(0, Math.min(1, (this.waterLevel - (wp.y - hM / 2)) / Math.max(hM, 0.01)));
-        vSub += vol * frac * buoyMul;
+        if (frac <= 0) continue;
+        anySub = true;
+        const F = rho * g * vol * frac * buoyMul * 0.001;
+        body.addForceAtPoint({ x: 0, y: F, z: 0 }, { x: wp.x, y: wp.y, z: wp.z }, true);
       }
-      if (vSub > 0) {
-        const F = rho * g * vSub * 0.001; // scaled (game units)
-        body.addForce({ x: 0, y: F, z: 0 }, true);
-        // water drag
+      if (anySub) {
+        // water drag: linear + angular
         const lv = body.linvel();
-        body.addForce({ x: -lv.x * 2.2, y: 0, z: -lv.z * 2.2 }, true);
+        body.addForce({ x: -lv.x * 2.2, y: -lv.y * 0.6, z: -lv.z * 2.2 }, true);
+        const av = body.angvel();
+        body.addTorque({ x: -av.x * 1.2, y: -av.y * 0.8, z: -av.z * 1.2 }, true);
       }
     }
   }
@@ -445,6 +543,7 @@ export class Sim {
       p.mesh.position.set(t.x, t.y, t.z);
       p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
     }
+    this.rotors.applyVisuals(meshById);
   }
 
   allDynamicBodies() { return this.bodies; }
