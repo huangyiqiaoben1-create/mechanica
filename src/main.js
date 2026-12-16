@@ -150,7 +150,11 @@ class Game {
     $('set-quality').value = this.settings.quality;
     $('set-sens').value = this.settings.sens * 100;
     $('set-snap').value = this.settings.snap ? '1' : '0';
-    $('set-mobile').value = this.settings.mobile || 'auto';
+    const setMobileEl = $('set-mobile');
+    if (setMobileEl) {
+      setMobileEl.value = this.settings.mobile || 'auto';
+      setMobileEl.onchange = e => { this.settings.mobile = e.target.value; saveSettings(this.settings); this._applyMobile(); };
+    }
     this._applyMobile();
     this._bindTouchUI();
     $('vol-val').textContent = Math.round(this.settings.vol * 100) + '%';
@@ -163,7 +167,6 @@ class Game {
     $('set-quality').onchange = e => { this.settings.quality = e.target.value; this._applyQuality(); saveSettings(this.settings); };
     $('set-sens').oninput = e => { this.settings.sens = e.target.value / 100; this.rig.sens = this.settings.sens; saveSettings(this.settings); };
     $('set-snap').onchange = e => { this.settings.snap = e.target.value === '1'; this.editor.snapEnabled = this.settings.snap; saveSettings(this.settings); };
-    $('set-mobile').onchange = e => { this.settings.mobile = e.target.value; saveSettings(this.settings); this._applyMobile(); };
 
     // topbar
     $('tb-mode').onclick = () => this._toggleTest();
@@ -695,8 +698,10 @@ class Game {
   }
 
   _bindTouchUI() {
+    const stick = $('tui-stick');
+    if (!stick) return;
     const inp = this.input;
-    const stick = $('tui-stick'), knob = $('tui-knob');
+    const knob = $('tui-knob');
     const setKnob = (dx, dy) => { knob.style.transform = `translate(${dx}px,${dy}px)`; };
     const stickKeys = new Set();
     const updateStickKeys = (dx, dy) => {
