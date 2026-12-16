@@ -23,7 +23,8 @@ export class CameraRig {
   handleOrbitInput(input, dt, allowKeys = true) {
     const m = input.mouse;
     const lmbOk = this.orbitButtons !== 'rmb';
-    const dragging = (lmbOk && m.lmb) || m.rmb;
+    const alt = input.down('AltLeft') || input.down('AltRight');
+    const dragging = m.rmb || (m.lmb && (alt || lmbOk));
     if (dragging) {
       this.yaw -= m.dx * 0.005 * this.sens;
       this.pitch = clamp(this.pitch + m.dy * 0.004 * this.sens, -0.15, 1.45);

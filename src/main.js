@@ -215,19 +215,19 @@ class Game {
     // mouse on canvas
     const cv = this.renderer.domElement;
     cv.addEventListener('mousedown', e => {
-      if (this.state === 'build') {
+      if (this.state === 'build' && !e.altKey) {
         this.editor.onMouseDown(e.button);
         this._dragDist = 0;
       }
     });
     addEventListener('mousemove', () => {
-      if (this.state === 'build' && this.input.mouse.lmb) {
+      if (this.state === 'build' && this.input.mouse.lmb && !this.input.down('AltLeft') && !this.input.down('AltRight')) {
         this._dragDist += Math.abs(this.input.mouse.dx) + Math.abs(this.input.mouse.dy);
         this.editor.onMouseMove();
       }
     });
     addEventListener('mouseup', e => {
-      if (this.state === 'build') this.editor.onMouseUp(e.button, this._dragDist > 8);
+      if (this.state === 'build' && !e.altKey) this.editor.onMouseUp(e.button, this._dragDist > 8);
     });
   }
 
